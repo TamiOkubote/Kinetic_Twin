@@ -1,0 +1,97 @@
+# KineticTwin
+
+A standalone, local-first hand motion lab: a calibrated geometric twin, 100 ms ghost prediction, raw motion analysis and a spatial reaction task. Python + MediaPipe + OpenCV + FastAPI/WebSocket, with a dependency-free Canvas interface that rotates a projected 3D skeleton.
+
+**Engineering MVP, not a medical device.** No diagnosis, neurological inference, clinical scoring, trained motion predictor or physics simulation is claimed. MediaPipe itself uses pretrained computer vision models; the downstream twin and analytics are deterministic.
+
+## Windows quick start
+
+Use **Python 3.12** (tested), Git, and a current Chrome/Edge browser. Python 3.15 is not supported by this package. PowerShell commands from the repository root:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[test]"
+.\.venv\Scripts\python.exe -m kinetic_twin --mode demo
+```
+
+Open http://127.0.0.1:8000. No webcam, model download, API key, frontend build, CDN or paid service is needed for demo mode. Stop the server with Ctrl+C. Using the full interpreter path avoids PowerShell activation-policy issues.
+
+If Python 3.12 is not installed, install it from python.org, or use `uv python install 3.12` and `uv venv --python 3.12 .venv` with an existing uv installation.
+
+### Webcam mode
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[camera,test]"
+.\.venv\Scripts\python.exe -m kinetic_twin.download_model
+.\.venv\Scripts\python.exe -m kinetic_twin --mode camera --camera 0
+```
+
+The explicit model command downloads Google's version-1 hand landmarker bundle once into ignored `models/`. Subsequent sessions work offline. Use `--camera 1` for another device or `--model PATH` for an existing bundle. Enable Windows **Settings → Privacy & security → Camera → Let desktop apps access your camera** if necessary. Close other apps holding the camera. Camera errors appear in the dashboard; restart the server after fixing them.
+
+The downloader verifies a pinned SHA-256 checksum. Webcam dependencies are deliberately pinned to MediaPipe 0.10.21 and OpenCV-contrib 4.11.0.86: a smoke test of MediaPipe 0.10.35 emitted a Clearcut telemetry attempt. The pinned version did not emit that message during verification. This is not a network audit of third-party binaries; use an offline environment when strict network isolation is required. See the [upstream telemetry issue](https://github.com/google-ai-edge/mediapipe/issues/6291).
+
+Track **one hand at a time**. Frames are mirrored for intuitive pointing. Hold an open hand steady during the first 30 valid frames; use **Recalibrate open hand** after changing hand or setup. This estimates personal bone lengths from MediaPipe output, not physical ground truth. There is no stable person identity tracking; a handedness change resets the twin, invalidates the active trial and stops capture. Recalibrate manually if a different same-sided hand enters view.
+
+## What is implemented
+
+| Module | MVP behavior |
+|---|---|
+| Tracking | 21 image and estimated world landmarks, handedness, monotonic capture timestamps; one hand |
+| Twin | Median length calibration across 30 frames; 20 tree-bone constraints; 15 geometric interior angles |
+| Filtering | Time-aware exponential smoothing with 45 ms time constant; resets after gaps over 250 ms |
+| Ghost | Constant velocity extrapolation by 100 ms, then bone constraint projection |
+| NeuroHand | Opt-in in-memory raw landmark capture, JSON export, Welch PSD, thumb–index tapping timestamps/rate/interval variability |
+| ReflexAI | Random foreperiod, target display acknowledgement, onset/arrival times, response and movement durations, path efficiency, tracking-gap invalidation and timeout |
+| Interface | Rotatable 3D projection, predicted ghost, live angles, image-space target, spectral plot and quality messages |
+
+### Capture and analysis
+
+Click **New capture**, collect at least 120 samples and 4 seconds (10–20 seconds recommended), then **Stop → Analyze**. New capture clears the previous capture. **Export JSON** saves only raw landmarks and metadata to your browser's download folder. Capture stops at 18,000 tracked samples. Closing the session discards its in-memory data. No raw frames are transmitted to the browser or saved to disk.
+
+Each raw row has `timestamp` (server `perf_counter` seconds), `source`, `handedness`, `world` and `image` (21×3 each). Timestamps are session-local monotonic values, not UTC dates. Image x/y are normalized; world coordinates are MediaPipe's estimated metres relative to the hand. They do not give absolute room position or calibrated depth accuracy. Smoothed and predicted landmarks are deliberately excluded from raw exports and PSD input.
+
+PSD uses wrist-relative index-tip **z**, linear detrending and SciPy Welch with up to 256 samples per segment. Mild timestamp irregularity is resampled onto a uniform grid. Results reject non-increasing/non-finite timestamps, capture under four seconds, fewer than 120 samples, rate under 20 Hz, gaps over 150 ms, or interval coefficient of variation above 20%. Peak selection is restricted to 1–12 Hz, bounded by Nyquist. Still signals report no peak. A peak is a signal characteristic, not a tremor diagnosis; rotation, tracking noise, lighting and voluntary motion affect it.
+
+Taps use raw thumb–index distance normalized by palm width (index-to-little MCP). Hysteresis arms above 0.55 and counts a closing crossing below 0.30, with a 150 ms refractory interval. Incomplete initial pinches are not counted. These heuristic thresholds need validation for any specific application. Demo deliberately includes approximately 2 Hz pinches and a 6 Hz depth oscillation.
+
+### Reaction task and timing limitations
+
+Keep the index fingertip still and click **Start reaction trial**. After a random 1–3 second wait, move the green cursor to the amber circle. The browser acknowledges target display after two animation callbacks. The server records acknowledgement receipt as `stimulus_timestamp`, movement onset after two consecutive samples above 0.12 normalized units/s and 0.015 displacement, and first target entry within radius 0.045 as arrival. Reaction latency = onset − stimulus; movement duration = arrival − onset. Path efficiency = endpoint displacement / accumulated path from stimulus, bounded to [0,1]. The task times out after ten seconds and invalidates on tracking loss or a gap above 150 ms.
+
+These are **software timing estimates**. Acknowledgement receipt is a display proxy, not measured photon onset; camera exposure, inference, sampling, display refresh and local transport add uncertainty. No human cognitive latency is isolated. Targets use normalized 2D image space; this MVP does not test absolute 3D reaching. Synthetic demo movement may miss targets and time out; its outputs are not human results.
+
+## Architecture
+
+```text
+OpenCV webcam → MediaPipe Tasks → timestamped raw 21-point frame
+Synthetic demo ────────────────────────────────┘
+                         ├─ Twin: calibration → smoothing → fixed bones → ghost
+                         ├─ Capture: raw arrays → quality → Welch / tapping
+                         └─ ReflexAI: image fingertip → event timestamps / path
+                              FastAPI WebSocket → local Canvas dashboard
+```
+
+`core.py` contains geometry; `analysis.py` contains signal/reaction algorithms; `source.py` isolates webcam access; `server.py` owns a single bounded session. Camera work runs off the async event loop. The CLI binds only to `127.0.0.1`; Host and WebSocket Origin checks restrict browser access. Do not expose this unauthenticated development server publicly or run multiple workers. One dashboard session is supported at a time.
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+node --check kinetic_twin/static/app.js  # optional JavaScript syntax check
+```
+
+The suite covers bone invariance, velocity extrapolation and gap reset, malformed landmarks and timestamps, joint angles, known-frequency PSD, tapping rates, quality rejection, reaction event timing/path/timeout, and integrated WebSocket capture/export and origin rejection. CI runs the camera-free suite on Windows and Linux. See `VALIDATION.md` for actual local verification and limits.
+
+## License and provenance
+
+Original KineticTwin code is MIT licensed. Inspiration: [chrisoh-zip/hand-tracking-model](https://github.com/chrisoh-zip/hand-tracking-model), specifically the hand tracking concept referenced in the project brief. The repository was inspected on 2026-11-28 and no license file was visible. **No source code or assets were copied from it.** Implementation uses the documented MediaPipe Tasks APIs independently.
+
+References: [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/python), [SciPy Welch](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.welch.html). Third-party dependencies and Google's separately downloaded model retain their own terms; this project's MIT license does not relicense them. The model is not bundled in this repository.
+
+## Future work (not implemented)
+
+- Measured-length calibration, robust anatomical joint limits and true multi-hand identity tracking.
+- Timestamp instrumentation against external hardware and validated motion/quality thresholds.
+- Offline capture replay, trial-history export, longer-session storage with explicit consent.
+- Learned prediction evaluated against this constant-velocity baseline, uncertainty estimates, and physics-based constraints.
+- Clinical validation would require a separate, appropriately governed research effort; this MVP makes no clinical claims.
