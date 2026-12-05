@@ -78,3 +78,42 @@ def demo(t):
     p[8, 2] += .001*np.sin(2*np.pi*6*t)
     image = p*2.5 + [.5+.18*np.sin(t*.7), .7, 0]
     return p, image
+
+
+def demo_hands(t):
+    """Synthetic right hand plus a mirrored, phase-shifted left hand."""
+    right, right_image = demo(t)
+    left, _ = demo(t+.37)
+    left[:, 0] *= -1
+    left_image = left*2.5 + [.3+.08*np.sin(t*.5), .72, 0]
+    right_image = right_image + [.2, 0, 0]
+    return [dict(handedness="Left", world=left.tolist(), image=left_image.tolist()),
+            dict(handedness="Right", world=right.tolist(), image=right_image.tolist())]
+
+
+HANDS = ("Left", "Right")
+
+
+def overlap(a, b):
+    """Intersection-over-union of two hands' normalized image bounding boxes."""
+    lo_a, hi_a = np.min(np.asarray(a)[:, :2], 0), np.max(np.asarray(a)[:, :2], 0)
+    lo_b, hi_b = np.min(np.asarray(b)[:, :2], 0), np.max(np.asarray(b)[:, :2], 0)
+    inter = np.prod(np.clip(np.minimum(hi_a, hi_b)-np.maximum(lo_a, lo_b), 0, None))
+    union = np.prod(hi_a-lo_a)+np.prod(hi_b-lo_b)-inter
+    return float(inter/union) if union > 0 else 0.
+
+
+def assign_hands(hands):
+    """Give each detected hand a unique Left/Right slot, ordered Left then Right.
+
+    Detections whose boxes mostly overlap are one physical hand reported twice; the higher-scoring
+    one is kept. Frames are mirrored before detection, so the user's right hand appears at larger
+    image x. When the classifier labels both hands the same, image position breaks the tie.
+    """
+    hands = sorted(hands, key=lambda h: -h.get("score", 1))[:2]
+    if len(hands) == 2 and overlap(hands[0]["image"], hands[1]["image"]) > .5:
+        hands = hands[:1]
+    if len(hands) == 2 and hands[0]["handedness"] == hands[1]["handedness"]:
+        hands.sort(key=lambda h: h["image"][0][0])
+        hands = [{**hands[0], "handedness": "Left"}, {**hands[1], "handedness": "Right"}]
+    return sorted(hands, key=lambda h: HANDS.index(h["handedness"]) if h["handedness"] in HANDS else 2)

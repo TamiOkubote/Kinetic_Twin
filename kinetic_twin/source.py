@@ -1,19 +1,29 @@
 import time
 from pathlib import Path
-from .core import demo
+from .core import assign_hands, demo_hands
 
 
 class DemoSource:
     def read(self):
         t = time.perf_counter()
-        world, image = demo(t)
-        return dict(timestamp=t, world=world.tolist(), image=image.tolist(), handedness="Right", source="demo")
+        return dict(timestamp=t, hands=demo_hands(t), source="demo")
 
     def close(self): pass
 
 
+def camera_device(value):
+    """Webcam index ("0", "1") or a video file path for repeatable offline checks."""
+    text = str(value)
+    return int(text) if text.isdigit() else text
+
+
 class CameraSource:
-    def __init__(self, model, camera=0):
+    max_inference_width = 640
+    preview_width = 640
+    preview = True
+    loop = False
+
+    def __init__(self, model, camera=0, num_hands=2):
         import cv2
         import mediapipe as mp
         from mediapipe.tasks import python
@@ -23,27 +33,47 @@ class CameraSource:
         self.cv2, self.mp = cv2, mp
         self.detector = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
             base_options=python.BaseOptions(model_asset_path=str(model)),
-            running_mode=vision.RunningMode.VIDEO, num_hands=1,
+            running_mode=vision.RunningMode.VIDEO, num_hands=num_hands,
             min_hand_detection_confidence=.6, min_hand_presence_confidence=.6,
             min_tracking_confidence=.6))
-        self.cap = cv2.VideoCapture(camera)
+        device = camera_device(camera)
+        self.loop = isinstance(device, str)
+        self.cap = cv2.VideoCapture(device)
         if not self.cap.isOpened():
             self.close()
-            raise RuntimeError("Cannot open webcam. Check Windows camera permissions or use demo mode.")
+            raise RuntimeError(f"Cannot open camera {camera}. Check Windows camera permissions, "
+                               "close other camera apps, or use demo mode.")
+        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
         self.last_ms = -1
+
+    def resize(self, frame, width):
+        h, w = frame.shape[:2]
+        if w <= width: return frame
+        return self.cv2.resize(frame, (width, max(1, round(h*width/w))))
 
     def read(self):
         ok, frame = self.cap.read()
+        if not ok and self.loop:
+            self.cap.set(self.cv2.CAP_PROP_POS_FRAMES, 0)
+            ok, frame = self.cap.read()
         t = time.perf_counter()
         if not ok: raise RuntimeError("Webcam read failed")
-        rgb = self.cv2.cvtColor(self.cv2.flip(frame, 1), self.cv2.COLOR_BGR2RGB)
+        mirrored = self.cv2.flip(frame, 1)
+        rgb = self.cv2.cvtColor(self.resize(mirrored, self.max_inference_width), self.cv2.COLOR_BGR2RGB)
         stamp = max(self.last_ms+1, int(t*1000)); self.last_ms = stamp
         result = self.detector.detect_for_video(self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb), stamp)
-        if not result.hand_landmarks: return dict(timestamp=t, missing=True, source="camera")
-        xyz = lambda points: [[p.x,p.y,p.z] for p in points]
-        return dict(timestamp=t, world=xyz(result.hand_world_landmarks[0]),
-                    image=xyz(result.hand_landmarks[0]), handedness=result.handedness[0][0].category_name,
-                    source="camera")
+        out = dict(timestamp=t, source="camera", hands=[])
+        if self.preview:
+            ok, jpeg = self.cv2.imencode(".jpg", self.resize(mirrored, self.preview_width),
+                                         [self.cv2.IMWRITE_JPEG_QUALITY, 70])
+            if ok: out["preview"] = jpeg.tobytes()
+        xyz = lambda points: [[p.x, p.y, p.z] for p in points]
+        out["hands"] = assign_hands(
+            dict(handedness=label[0].category_name, score=float(label[0].score), world=xyz(world), image=xyz(image))
+            for image, world, label in zip(result.hand_landmarks or [], result.hand_world_landmarks or [],
+                                           result.handedness or []))
+        return out
 
     def close(self):
         if hasattr(self,"cap"): self.cap.release()

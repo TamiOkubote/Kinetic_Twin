@@ -1,6 +1,6 @@
 # KineticTwin
 
-A standalone, local-first hand motion lab: a calibrated geometric twin, 100 ms ghost prediction, raw motion analysis and a spatial reaction task. Python + MediaPipe + OpenCV + FastAPI/WebSocket, with a dependency-free Canvas interface that rotates a projected 3D skeleton.
+A standalone, local-first hand motion lab: a calibrated geometric twin, 100 ms ghost prediction, raw motion analysis and a spatial reaction task. Python + MediaPipe + OpenCV + FastAPI/WebSocket, with a dependency-free halftone/holographic Canvas interface. It tracks up to **two hands**, overlays landmarks on the live camera feed and rotates projected 3D skeletons of both hands.
 
 **Engineering MVP, not a medical device.** No diagnosis, neurological inference, clinical scoring, trained motion predictor or physics simulation is claimed. MediaPipe itself uses pretrained computer vision models; the downstream twin and analytics are deterministic.
 
@@ -26,23 +26,25 @@ If Python 3.12 is not installed, install it from python.org, or use `uv python i
 .\.venv\Scripts\python.exe -m kinetic_twin --mode camera --camera 0
 ```
 
-The explicit model command downloads Google's version-1 hand landmarker bundle once into ignored `models/`. Subsequent sessions work offline. Use `--camera 1` for another device or `--model PATH` for an existing bundle. Enable Windows **Settings → Privacy & security → Camera → Let desktop apps access your camera** if necessary. Close other apps holding the camera. Camera errors appear in the dashboard; restart the server after fixing them.
+The explicit model command downloads Google's version-1 hand landmarker bundle once into ignored `models/`. Subsequent sessions work offline. Use `--camera 1` for another device, `--camera path/to/video.mp4` to replay a recorded video (useful for repeatable checks without a webcam), or `--model PATH` for an existing bundle. Enable Windows **Settings → Privacy & security → Camera → Let desktop apps access your camera** if necessary. Close other apps holding the camera. Camera errors appear in the dashboard; restart the server after fixing them.
 
 The downloader verifies a pinned SHA-256 checksum. Webcam dependencies are deliberately pinned to MediaPipe 0.10.21 and OpenCV-contrib 4.11.0.86: a smoke test of MediaPipe 0.10.35 emitted a Clearcut telemetry attempt. The pinned version did not emit that message during verification. This is not a network audit of third-party binaries; use an offline environment when strict network isolation is required. See the [upstream telemetry issue](https://github.com/google-ai-edge/mediapipe/issues/6291).
 
-Track **one hand at a time**. Frames are mirrored for intuitive pointing. Hold an open hand steady during the first 30 valid frames; use **Recalibrate open hand** after changing hand or setup. This estimates personal bone lengths from MediaPipe output, not physical ground truth. There is no stable person identity tracking; a handedness change resets the twin, invalidates the active trial and stops capture. Recalibrate manually if a different same-sided hand enters view.
+Track **up to two hands**. Frames are mirrored for intuitive pointing. Each hand (Left/Right slot) has its own twin: hold open hands steady during the first 30 valid frames; use **Recalibrate both hands** after changing setup. This estimates personal bone lengths from MediaPipe output, not physical ground truth. When MediaPipe labels both hands the same, image position assigns the slots; overlapping detections of one physical hand are merged. There is no stable person identity tracking; recalibrate manually if a different hand enters view.
+
+The **Hand reconstruction** panel shows the camera with each hand's skeleton, landmarks and bounding box drawn on top. Choose **Raw feed**, **Halftone** (dot-screen camera) or **Landmarks only** (no image). Preview JPEG frames are streamed only over the localhost WebSocket and are never saved. The **Focus hand** selector picks which hand drives ReflexAI, joint angles and NeuroHand analysis; switching it stops capture and invalidates an active trial. Captures record the focus hand plus a `hands` array with both hands' raw landmarks.
 
 ## What is implemented
 
 | Module | MVP behavior |
 |---|---|
-| Tracking | 21 image and estimated world landmarks, handedness, monotonic capture timestamps; one hand |
+| Tracking | 21 image and estimated world landmarks, handedness, monotonic capture timestamps; up to two hands with Left/Right slot assignment and duplicate suppression |
 | Twin | Median length calibration across 30 frames; 20 tree-bone constraints; 15 geometric interior angles |
 | Filtering | Time-aware exponential smoothing with 45 ms time constant; resets after gaps over 250 ms |
 | Ghost | Constant velocity extrapolation by 100 ms, then bone constraint projection |
 | NeuroHand | Opt-in in-memory raw landmark capture, JSON export, Welch PSD, thumb–index tapping timestamps/rate/interval variability |
 | ReflexAI | Random foreperiod, target display acknowledgement, onset/arrival times, response and movement durations, path efficiency, tracking-gap invalidation and timeout |
-| Interface | Rotatable 3D projection, predicted ghost, live angles, image-space target, spectral plot and quality messages |
+| Interface | Halftone/holographic theme, camera feed with landmark overlay (raw/halftone/landmarks-only), rotatable two-hand 3D projection, predicted ghosts, live angles, image-space target, spectral plot and quality messages |
 
 ### Capture and analysis
 
@@ -63,9 +65,9 @@ These are **software timing estimates**. Acknowledgement receipt is a display pr
 ## Architecture
 
 ```text
-OpenCV webcam → MediaPipe Tasks → timestamped raw 21-point frame
-Synthetic demo ────────────────────────────────┘
-                         ├─ Twin: calibration → smoothing → fixed bones → ghost
+OpenCV webcam/video → MediaPipe Tasks (2 hands) → timestamped 21-point hands + JPEG preview
+Synthetic two-hand demo ─────────────────────────────┘
+                         ├─ Twin per hand: calibration → smoothing → fixed bones → ghost
                          ├─ Capture: raw arrays → quality → Welch / tapping
                          └─ ReflexAI: image fingertip → event timestamps / path
                               FastAPI WebSocket → local Canvas dashboard
@@ -80,17 +82,17 @@ Synthetic demo ─────────────────────�
 node --check kinetic_twin/static/app.js  # optional JavaScript syntax check
 ```
 
-The suite covers bone invariance, velocity extrapolation and gap reset, malformed landmarks and timestamps, joint angles, known-frequency PSD, tapping rates, quality rejection, reaction event timing/path/timeout, and integrated WebSocket capture/export and origin rejection. CI runs the camera-free suite on Windows and Linux. See `VALIDATION.md` for actual local verification and limits.
+The suite covers bone invariance, velocity extrapolation and gap reset, malformed landmarks and timestamps, joint angles, known-frequency PSD, tapping rates, quality rejection, reaction event timing/path/timeout, two-hand slot assignment and duplicate suppression, camera preview streaming, and integrated WebSocket capture/export and origin rejection. CI runs the camera-free suite on Windows and Linux. See `VALIDATION.md` for actual local verification and limits.
 
 ## License and provenance
 
-Original KineticTwin code is MIT licensed. Inspiration: [chrisoh-zip/hand-tracking-model](https://github.com/chrisoh-zip/hand-tracking-model), specifically the hand tracking concept referenced in the project brief. The repository was inspected on 2026-11-28 and no license file was visible. **No source code or assets were copied from it.** Implementation uses the documented MediaPipe Tasks APIs independently.
+Original KineticTwin code is MIT licensed. Inspiration: [chrisoh-zip/hand-tracking-model](https://github.com/chrisoh-zip/hand-tracking-model), specifically the hand tracking concept referenced in the project brief. The repository was inspected on 2026-11-28 and no license file was visible. **No source code or assets were copied from it.** Implementation uses the documented MediaPipe Tasks APIs independently. The Anton heading font is bundled under the SIL Open Font License (`kinetic_twin/static/fonts/OFL.txt`).
 
 References: [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/python), [SciPy Welch](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.welch.html). Third-party dependencies and Google's separately downloaded model retain their own terms; this project's MIT license does not relicense them. The model is not bundled in this repository.
 
 ## Future work (not implemented)
 
-- Measured-length calibration, robust anatomical joint limits and true multi-hand identity tracking.
+- Measured-length calibration, robust anatomical joint limits and persistent hand identity tracking across occlusions.
 - Timestamp instrumentation against external hardware and validated motion/quality thresholds.
 - Offline capture replay, trial-history export, longer-session storage with explicit consent.
 - Learned prediction evaluated against this constant-velocity baseline, uncertainty estimates, and physics-based constraints.

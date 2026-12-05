@@ -1,29 +1,42 @@
-import sys
 from types import SimpleNamespace
 import numpy as np
-from kinetic_twin.source import CameraSource
+from kinetic_twin.source import CameraSource, DemoSource, camera_device
+from kinetic_twin.core import assign_hands
 
 
-def test_camera_conversion_timestamp_and_release(monkeypatch):
-    points=[SimpleNamespace(x=.1,y=.2,z=.3) for _ in range(21)]
+def fake_cv2():
+    return SimpleNamespace(flip=lambda a,b:a,cvtColor=lambda a,b:a,COLOR_BGR2RGB=1,IMWRITE_JPEG_QUALITY=1,
+                           resize=lambda a,size:a,imencode=lambda ext,a,params:(True,np.frombuffer(b'jpeg',np.uint8)))
+
+
+def landmarks(x):
+    return [SimpleNamespace(x=x,y=.2,z=.3) for _ in range(21)]
+
+
+def test_camera_two_hands_timestamp_preview_and_release(monkeypatch):
     seen=[]
     class Detector:
         def detect_for_video(self,image,t):
             seen.append(t)
-            return SimpleNamespace(hand_landmarks=[points],hand_world_landmarks=[points],
-                handedness=[[SimpleNamespace(category_name='Left')]])
+            return SimpleNamespace(hand_landmarks=[landmarks(.7),landmarks(.3)],
+                hand_world_landmarks=[landmarks(.7),landmarks(.3)],
+                handedness=[[SimpleNamespace(category_name='Right',score=.9)],[SimpleNamespace(category_name='Left',score=.8)]])
         def close(self): self.closed=True
     class Capture:
         def read(self): return True,np.zeros((2,2,3),dtype=np.uint8)
         def release(self): self.closed=True
     source=CameraSource.__new__(CameraSource)
     source.cap=Capture();source.detector=Detector();source.last_ms=-1
-    source.cv2=SimpleNamespace(flip=lambda a,b:a,cvtColor=lambda a,b:a,COLOR_BGR2RGB=1)
+    source.cv2=fake_cv2()
     source.mp=SimpleNamespace(Image=lambda **kwargs:kwargs,ImageFormat=SimpleNamespace(SRGB=1))
     monkeypatch.setattr('kinetic_twin.source.time.perf_counter',lambda:1.)
     r=source.read();source.read()
-    assert len(r['world'])==21 and r['handedness']=='Left'
+    assert [h['handedness'] for h in r['hands']]==['Left','Right']
+    assert all(len(h['world'])==21 and len(h['image'])==21 for h in r['hands'])
+    assert r['preview']==b'jpeg'
     assert seen==[1000,1001]
+    source.preview=False
+    assert 'preview' not in source.read()
     source.close()
     assert source.cap.closed and source.detector.closed
 
@@ -31,8 +44,30 @@ def test_camera_conversion_timestamp_and_release(monkeypatch):
 def test_camera_no_hand():
     source=CameraSource.__new__(CameraSource)
     source.cap=SimpleNamespace(read=lambda:(True,np.zeros((2,2,3),dtype=np.uint8)))
-    source.detector=SimpleNamespace(detect_for_video=lambda *args:SimpleNamespace(hand_landmarks=[]))
-    source.cv2=SimpleNamespace(flip=lambda a,b:a,cvtColor=lambda a,b:a,COLOR_BGR2RGB=1)
+    source.detector=SimpleNamespace(detect_for_video=lambda *args:SimpleNamespace(hand_landmarks=[],hand_world_landmarks=[],handedness=[]))
+    source.cv2=fake_cv2()
     source.mp=SimpleNamespace(Image=lambda **kwargs:kwargs,ImageFormat=SimpleNamespace(SRGB=1))
     source.last_ms=-1
-    assert source.read()['missing']
+    assert source.read()['hands']==[]
+
+
+def hand(label,x,score=.9):
+    image=[[x+.01*(i%5),.5+.01*(i//5),0] for i in range(21)]
+    return dict(handedness=label,score=score,world=[[0,0,0]]*21,image=image)
+
+
+def test_assign_hands_breaks_duplicate_labels_by_position():
+    out=assign_hands([hand('Left',.8),hand('Left',.2)])
+    assert [(h['handedness'],h['image'][0][0]) for h in out]==[('Left',.2),('Right',.8)]
+    assert [h['handedness'] for h in assign_hands([hand('Right',.5)])]==['Right']
+
+
+def test_demo_two_hands_and_camera_device():
+    hands=DemoSource().read()['hands']
+    assert [h['handedness'] for h in hands]==['Left','Right']
+    assert camera_device('1')==1 and camera_device('clip.mp4')=='clip.mp4'
+
+
+def test_assign_hands_drops_duplicate_detection_of_one_hand():
+    out=assign_hands([hand('Left',.40,.7),hand('Right',.41,.95)])
+    assert [(h['handedness'],h['score']) for h in out]==[('Right',.95)]
