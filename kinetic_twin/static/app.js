@@ -258,9 +258,9 @@ function drawTarget() {
   dotPaper(ctx, 12, .1);
   if (target) {
     ctx.fillStyle = AMBER; ctx.beginPath();
-    const cell = 6, R = .045 * W;
-    for (let y = -R; y <= R; y += cell) for (let x = -R; x <= R; x += cell) {
-      const d = Math.hypot(x, y) / R; if (d > 1) continue;
+    const cell = 6, RX = .045 * W, RY = .045 * H;  // same normalized radius as the server's hit test
+    for (let y = -RY; y <= RY; y += cell) for (let x = -RX; x <= RX; x += cell) {
+      const d = Math.hypot(x / RX, y / RY); if (d > 1) continue;
       const r = cell * .55 * (1 - d * .55);
       ctx.moveTo(target[0] * W + x + r, target[1] * H + y); ctx.arc(target[0] * W + x, target[1] * H + y, r, 0, 6.2832);
     }
