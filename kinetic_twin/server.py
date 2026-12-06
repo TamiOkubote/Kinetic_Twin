@@ -9,7 +9,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from .core import Twin, EDGES
+from .core import Twin, EDGES, HANDS
 from .analysis import analyze, Reaction
 from .source import DemoSource, CameraSource
 
@@ -34,6 +34,9 @@ def create_app(source_factory=None):
         if origin and urlparse(origin).netloc != ws.headers.get("host"):
             await ws.close(code=1008); return
         await ws.accept()
+        for _ in range(30):  # let a just-reloaded dashboard release the camera first
+            if not busy.locked(): break
+            await asyncio.sleep(.1)
         if busy.locked():
             await ws.send_json({"error":"One session at a time. Close the other dashboard."})
             await ws.close(); return
@@ -42,10 +45,10 @@ def create_app(source_factory=None):
             receiver = None
             try:
                 factory = source_factory or (DemoSource if os.getenv("KT_MODE","demo") == "demo" else
-                    lambda: CameraSource(os.getenv("KT_MODEL","models/hand_landmarker.task"), int(os.getenv("KT_CAMERA","0"))))
+                    lambda: CameraSource(os.getenv("KT_MODEL","models/hand_landmarker.task"), os.getenv("KT_CAMERA","0")))
                 source = await asyncio.to_thread(factory)
-                twin, rows = Twin(), deque(maxlen=18000)
-                recording, trial, pending, last, identity = False, None, None, None, None
+                twins, rows = {hand: Twin() for hand in HANDS}, deque(maxlen=18000)
+                recording, trial, pending, last, focus = False, None, None, None, None
                 commands = asyncio.Queue(maxsize=64)
                 async def receive_commands():
                     try:
@@ -54,20 +57,29 @@ def create_app(source_factory=None):
                     except WebSocketDisconnect:
                         await commands.put({"command":"disconnect"})
                 receiver = asyncio.create_task(receive_commands())
-                await ws.send_json({"type":"hello", "edges":EDGES})
+                await ws.send_json({"type":"hello", "edges":EDGES, "hands":list(HANDS),
+                                    "mode":os.getenv("KT_MODE","demo") if source_factory is None else "custom"})
                 while True:
                     try:
                         msg = commands.get_nowait()
                     except asyncio.QueueEmpty: msg = {}
                     command = msg.get("command")
                     if command == "disconnect": break
-                    if command == "calibrate": twin = Twin()
+                    if command == "calibrate":
+                        for hand in ([msg["hand"]] if msg.get("hand") in HANDS else HANDS): twins[hand] = Twin()
+                    elif command == "focus" and msg.get("hand") in HANDS and msg["hand"] != focus:
+                        focus, recording, pending = msg["hand"], False, None
+                        if trial and trial.status == "active": trial.status = "invalid_hand_changed"
+                    elif command == "preview" and hasattr(source, "preview"):
+                        source.preview = bool(msg.get("enabled"))
                     elif command == "record": rows.clear(); recording = True
                     elif command == "stop": recording = False
                     elif command == "export":
-                        await ws.send_json({"type":"export", "schema_version":1, "clock":"server perf_counter seconds", "rows":list(rows)})
+                        await ws.send_json({"type":"export", "schema_version":2, "clock":"server perf_counter seconds",
+                                            "focus":rows[0]["handedness"] if rows else focus, "rows":list(rows)})
                     elif command == "analyze":
-                        await ws.send_json({"type":"analysis", **analyze(list(rows))})
+                        await ws.send_json({"type":"analysis", "hand":rows[0]["handedness"] if rows else focus,
+                                            **analyze(list(rows))})
                     elif command == "trial" and last is not None:
                         target = [secrets.choice([.2,.8]), secrets.choice([.25,.65])]
                         if sum((target[i]-last["image"][8][i])**2 for i in range(2)) > .04:
@@ -81,24 +93,34 @@ def create_app(source_factory=None):
                         pending = None
                     raw = await asyncio.to_thread(source.read)
                     stamp = raw["timestamp"]
-                    if raw.get("missing"):
+                    preview = raw.pop("preview", None)
+                    if preview: await ws.send_bytes(preview)
+                    hands, warnings = [], []
+                    for hand in raw.get("hands", []):
+                        try:
+                            hands.append({**hand, **twins[hand["handedness"]].update(hand["world"], stamp)})
+                        except (KeyError, ValueError) as exc:
+                            warnings.append(f"{hand.get('handedness','Unknown')} hand skipped: {exc}")
+                    if focus is None and hands:
+                        focus = "Right" if any(h["handedness"] == "Right" for h in hands) else hands[0]["handedness"]
+                    primary = next((h for h in hands if h["handedness"] == focus), None)
+                    if primary is None:
                         last = None
-                        if trial: trial.update(stamp,None)
-                        await ws.send_json({"type":"frame", "missing":True,"trial":trial.result() if trial else None})
+                        if trial: trial.update(stamp, None)
                     else:
-                        if identity is not None and identity != raw["handedness"]:
-                            twin = Twin()
-                            if trial: trial.status = "invalid_hand_changed"
-                            if recording: recording = False
-                        identity = raw["handedness"]
-                        last = raw
+                        last = dict(timestamp=stamp, source=raw["source"], handedness=focus,
+                                    world=primary["world"], image=primary["image"])
                         if recording:
-                            if len(rows) < rows.maxlen: rows.append(raw)
+                            if len(rows) < rows.maxlen:
+                                rows.append({**last, "hands":[{k: h[k] for k in ("handedness","world","image")}
+                                                              for h in hands]})
                             else: recording = False
-                        if trial: trial.update(stamp, raw["image"][8][:2])
-                        await ws.send_json({"type":"frame", **raw, **twin.update(raw["world"],stamp),
-                                            "recording":recording, "samples":len(rows),
-                                            "trial":trial.result() if trial else None})
+                        if trial: trial.update(stamp, primary["image"][8][:2])
+                    await ws.send_json({"type":"frame", "timestamp":stamp, "source":raw["source"],
+                                        "missing":not hands, "hands":hands, "focus":focus,
+                                        "focus_tracked":primary is not None, "warnings":warnings,
+                                        "recording":recording, "samples":len(rows),
+                                        "trial":trial.result() if trial else None})
                     await asyncio.sleep(1/30)
             except WebSocketDisconnect: pass
             except Exception as exc:

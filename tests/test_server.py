@@ -15,15 +15,40 @@ def test_demo_capture_export_analysis():
         assert 'KineticTwin' in client.get('/').text
         with client.websocket_connect('/ws') as ws:
             assert ws.receive_json()['type']=='hello'
-            frame=until(ws,'frame');assert len(frame['world'])==21
+            frame=until(ws,'frame')
+            assert [h['handedness'] for h in frame['hands']]==['Left','Right']
+            assert all(len(h['skeleton'])==21 and len(h['ghost'])==21 for h in frame['hands'])
+            assert frame['focus']=='Right'
             ws.send_json({'command':'record'})
             for _ in range(5):until(ws,'frame')
             ws.send_json({'command':'stop'})
             ws.send_json({'command':'export'})
             data=until(ws,'export');assert len(data['rows'])>=4
-            assert 'skeleton' not in data['rows'][0]
+            row=data['rows'][0]
+            assert 'skeleton' not in row and row['handedness']=='Right' and len(row['hands'])==2
             ws.send_json({'command':'analyze'})
             assert not until(ws,'analysis')['valid']
+            ws.send_json({'command':'focus','hand':'Left'})
+            for _ in range(3):frame=until(ws,'frame')
+            assert frame['focus']=='Left' and frame['focus_tracked'] and not frame['recording']
+            ws.send_json({'command':'export'})
+            assert until(ws,'export')['focus']=='Right'
+            ws.send_json({'command':'analyze'})
+            assert until(ws,'analysis')['hand']=='Right'
+
+
+def test_camera_preview_sent_as_binary():
+    class Source:
+        preview=True
+        def read(self):
+            import time
+            return dict(timestamp=time.perf_counter(),source='camera',hands=[],preview=b'jpeg')
+        def close(self):pass
+    with TestClient(create_app(Source)) as client:
+        with client.websocket_connect('/ws') as ws:
+            assert ws.receive_json()['type']=='hello'
+            assert ws.receive_bytes()==b'jpeg'
+            frame=ws.receive_json();assert frame['missing'] and frame['hands']==[]
 
 
 def test_cross_origin_rejected():

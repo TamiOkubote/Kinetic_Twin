@@ -78,3 +78,55 @@ def demo(t):
     p[8, 2] += .001*np.sin(2*np.pi*6*t)
     image = p*2.5 + [.5+.18*np.sin(t*.7), .7, 0]
     return p, image
+
+
+def demo_hands(t):
+    """Synthetic right hand plus a mirrored, phase-shifted left hand."""
+    right, right_image = demo(t)
+    left, _ = demo(t+.37)
+    left[:, 0] *= -1
+    left_image = left*2.5 + [.3+.08*np.sin(t*.5), .72, 0]
+    right_image = right_image + [.185, 0, 0]
+    return [dict(handedness="Left", world=left.tolist(), image=left_image.tolist()),
+            dict(handedness="Right", world=right.tolist(), image=right_image.tolist())]
+
+
+HANDS = ("Left", "Right")
+
+
+def separation(a, b):
+    """Mean nearest-landmark distance between two hands (symmetric Chamfer), in hand sizes.
+
+    Landmark order is ignored because MediaPipe can fit one palm twice with mirrored handedness, so
+    index i of one detection may lie on a different finger of the other.
+    """
+    a, b = np.asarray(a)[:, :2], np.asarray(b)[:, :2]
+    d = np.linalg.norm(a[:, None]-b[None], axis=2)
+    size = min(np.linalg.norm(a[9]-a[0]), np.linalg.norm(b[9]-b[0]))
+    return float((d.min(1).mean()+d.min(0).mean())/2/size) if size > 0 else float("inf")
+
+
+def containment(a, b):
+    """Fraction of the smaller hand's normalized image bounding box covered by the other's."""
+    a, b = np.asarray(a)[:, :2], np.asarray(b)[:, :2]
+    lo, hi = np.maximum(a.min(0), b.min(0)), np.minimum(a.max(0), b.max(0))
+    smaller = min(np.prod(a.max(0)-a.min(0)), np.prod(b.max(0)-b.min(0)))
+    return float(np.prod(np.clip(hi-lo, 0, None))/smaller) if smaller > 0 else 0.
+
+
+def assign_hands(hands):
+    """Give each detected hand a unique Left/Right slot, ordered Left then Right.
+
+    Detections whose landmarks lie on top of each other are one physical hand reported twice; the
+    higher-scoring one is kept. Distinct hands that sit side by side, overlap or cross keep both.
+    Frames are mirrored before detection, so the user's right hand appears at larger image x. When
+    the classifier labels both hands the same, image position breaks the tie.
+    """
+    hands = sorted(hands, key=lambda h: -h.get("score", 1))[:2]
+    if len(hands) == 2 and separation(hands[0]["image"], hands[1]["image"]) < .5 \
+            and containment(hands[0]["image"], hands[1]["image"]) > .3:
+        hands = hands[:1]
+    if len(hands) == 2 and hands[0]["handedness"] == hands[1]["handedness"]:
+        hands.sort(key=lambda h: h["image"][0][0])
+        hands = [{**hands[0], "handedness": "Left"}, {**hands[1], "handedness": "Right"}]
+    return sorted(hands, key=lambda h: HANDS.index(h["handedness"]) if h["handedness"] in HANDS else 2)

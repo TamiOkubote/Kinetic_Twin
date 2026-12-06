@@ -17,7 +17,7 @@ test = ["pytest>=8,<10", "httpx>=0.28,<1"]
 kinetic-twin = "kinetic_twin.__main__:main"
 
 [tool.setuptools.package-data]
-kinetic_twin = ["static/*"]
+kinetic_twin = ["static/*", "static/fonts/*"]
 
 [tool.setuptools.packages.find]
 include = ["kinetic_twin*"]
