@@ -106,15 +106,25 @@ def separation(a, b):
     return float((d.min(1).mean()+d.min(0).mean())/2/size) if size > 0 else float("inf")
 
 
+def containment(a, b):
+    """Fraction of the smaller hand's normalized image bounding box covered by the other's."""
+    a, b = np.asarray(a)[:, :2], np.asarray(b)[:, :2]
+    lo, hi = np.maximum(a.min(0), b.min(0)), np.minimum(a.max(0), b.max(0))
+    smaller = min(np.prod(a.max(0)-a.min(0)), np.prod(b.max(0)-b.min(0)))
+    return float(np.prod(np.clip(hi-lo, 0, None))/smaller) if smaller > 0 else 0.
+
+
 def assign_hands(hands):
     """Give each detected hand a unique Left/Right slot, ordered Left then Right.
 
     Detections whose landmarks lie on top of each other are one physical hand reported twice; the
-    higher-scoring one is kept. Distinct hands that merely overlap or cross keep both. Frames are mirrored before detection, so the user's right hand appears at larger
-    image x. When the classifier labels both hands the same, image position breaks the tie.
+    higher-scoring one is kept. Distinct hands that sit side by side, overlap or cross keep both.
+    Frames are mirrored before detection, so the user's right hand appears at larger image x. When
+    the classifier labels both hands the same, image position breaks the tie.
     """
     hands = sorted(hands, key=lambda h: -h.get("score", 1))[:2]
-    if len(hands) == 2 and separation(hands[0]["image"], hands[1]["image"]) < .5:
+    if len(hands) == 2 and separation(hands[0]["image"], hands[1]["image"]) < .5 \
+            and containment(hands[0]["image"], hands[1]["image"]) > .3:
         hands = hands[:1]
     if len(hands) == 2 and hands[0]["handedness"] == hands[1]["handedness"]:
         hands.sort(key=lambda h: h["image"][0][0])

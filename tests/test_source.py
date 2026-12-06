@@ -78,3 +78,10 @@ def test_assign_hands_keeps_crossing_hands():
     a=dict(handedness='Left',score=.9,world=[[0,0,0]]*21,image=[[.3+v,.3+v,0] for v in t])
     b=dict(handedness='Right',score=.8,world=[[0,0,0]]*21,image=[[.3+v,.6-v,0] for v in t])
     assert [h['handedness'] for h in assign_hands([a,b])]==['Left','Right']
+
+
+def test_assign_hands_keeps_adjacent_hands():
+    def bar(label,x,score):
+        image=[[x+.01*(i%2),.4+.005*i,0] for i in range(21)]
+        return dict(handedness=label,score=score,world=[[0,0,0]]*21,image=image)
+    assert [h['handedness'] for h in assign_hands([bar('Left',.30,.9),bar('Right',.32,.8)])]==['Left','Right']
