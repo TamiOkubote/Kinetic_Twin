@@ -31,6 +31,10 @@ def test_demo_capture_export_analysis():
             ws.send_json({'command':'focus','hand':'Left'})
             for _ in range(3):frame=until(ws,'frame')
             assert frame['focus']=='Left' and frame['focus_tracked'] and not frame['recording']
+            ws.send_json({'command':'export'})
+            assert until(ws,'export')['focus']=='Right'
+            ws.send_json({'command':'analyze'})
+            assert until(ws,'analysis')['hand']=='Right'
 
 
 def test_camera_preview_sent_as_binary():

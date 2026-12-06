@@ -76,9 +76,10 @@ def create_app(source_factory=None):
                     elif command == "stop": recording = False
                     elif command == "export":
                         await ws.send_json({"type":"export", "schema_version":2, "clock":"server perf_counter seconds",
-                                            "focus":focus, "rows":list(rows)})
+                                            "focus":rows[0]["handedness"] if rows else focus, "rows":list(rows)})
                     elif command == "analyze":
-                        await ws.send_json({"type":"analysis", "hand":focus, **analyze(list(rows))})
+                        await ws.send_json({"type":"analysis", "hand":rows[0]["handedness"] if rows else focus,
+                                            **analyze(list(rows))})
                     elif command == "trial" and last is not None:
                         target = [secrets.choice([.2,.8]), secrets.choice([.25,.65])]
                         if sum((target[i]-last["image"][8][i])**2 for i in range(2)) > .04:
