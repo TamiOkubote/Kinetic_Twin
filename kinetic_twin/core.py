@@ -94,24 +94,27 @@ def demo_hands(t):
 HANDS = ("Left", "Right")
 
 
-def overlap(a, b):
-    """Intersection-over-union of two hands' normalized image bounding boxes."""
-    lo_a, hi_a = np.min(np.asarray(a)[:, :2], 0), np.max(np.asarray(a)[:, :2], 0)
-    lo_b, hi_b = np.min(np.asarray(b)[:, :2], 0), np.max(np.asarray(b)[:, :2], 0)
-    inter = np.prod(np.clip(np.minimum(hi_a, hi_b)-np.maximum(lo_a, lo_b), 0, None))
-    union = np.prod(hi_a-lo_a)+np.prod(hi_b-lo_b)-inter
-    return float(inter/union) if union > 0 else 0.
+def separation(a, b):
+    """Mean nearest-landmark distance between two hands (symmetric Chamfer), in hand sizes.
+
+    Landmark order is ignored because MediaPipe can fit one palm twice with mirrored handedness, so
+    index i of one detection may lie on a different finger of the other.
+    """
+    a, b = np.asarray(a)[:, :2], np.asarray(b)[:, :2]
+    d = np.linalg.norm(a[:, None]-b[None], axis=2)
+    size = min(np.linalg.norm(a[9]-a[0]), np.linalg.norm(b[9]-b[0]))
+    return float((d.min(1).mean()+d.min(0).mean())/2/size) if size > 0 else float("inf")
 
 
 def assign_hands(hands):
     """Give each detected hand a unique Left/Right slot, ordered Left then Right.
 
-    Detections whose boxes mostly overlap are one physical hand reported twice; the higher-scoring
-    one is kept. Frames are mirrored before detection, so the user's right hand appears at larger
+    Detections whose landmarks lie on top of each other are one physical hand reported twice; the
+    higher-scoring one is kept. Distinct hands that merely overlap or cross keep both. Frames are mirrored before detection, so the user's right hand appears at larger
     image x. When the classifier labels both hands the same, image position breaks the tie.
     """
     hands = sorted(hands, key=lambda h: -h.get("score", 1))[:2]
-    if len(hands) == 2 and overlap(hands[0]["image"], hands[1]["image"]) > .5:
+    if len(hands) == 2 and separation(hands[0]["image"], hands[1]["image"]) < .5:
         hands = hands[:1]
     if len(hands) == 2 and hands[0]["handedness"] == hands[1]["handedness"]:
         hands.sort(key=lambda h: h["image"][0][0])

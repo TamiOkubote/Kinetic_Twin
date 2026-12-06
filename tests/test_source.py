@@ -71,3 +71,10 @@ def test_demo_two_hands_and_camera_device():
 def test_assign_hands_drops_duplicate_detection_of_one_hand():
     out=assign_hands([hand('Left',.40,.7),hand('Right',.41,.95)])
     assert [(h['handedness'],h['score']) for h in out]==[('Right',.95)]
+
+
+def test_assign_hands_keeps_crossing_hands():
+    t=np.linspace(0,.3,21)
+    a=dict(handedness='Left',score=.9,world=[[0,0,0]]*21,image=[[.3+v,.3+v,0] for v in t])
+    b=dict(handedness='Right',score=.8,world=[[0,0,0]]*21,image=[[.3+v,.6-v,0] for v in t])
+    assert [h['handedness'] for h in assign_hands([a,b])]==['Left','Right']
