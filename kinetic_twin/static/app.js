@@ -139,7 +139,7 @@ function heroHands(t) {
     if (hands && !hand) return null;
     const world = hand ? hand.skeleton : idleHand(t, side);
     const drift = hand ? (hand.image[0][0] - (side === 'Left' ? .3 : .7)) * W * .25 : 0;
-    const cx = W * (side === 'Left' ? .6 : .83) + drift, a = Math.sin(t * .4 + (side === 'Left' ? 0 : 1)) * .45;
+    const cx = W * (side === 'Left' ? .66 : .87) + drift, a = Math.sin(t * .4 + (side === 'Left' ? 0 : 1)) * .45;
     return {pts: centred(world).map(p => { const r = rotateY(p, a); return [cx + r[0] * scale, H * .55 + r[1] * scale]; }), scale: scale * .022};
   }).filter(Boolean);
 }
