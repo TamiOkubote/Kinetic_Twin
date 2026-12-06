@@ -132,15 +132,15 @@ function dotPaper(ctx, cell = 14, alpha = .08) {
 
 // ---------- hero: holographic glyph hands ----------
 function heroHands(t) {
-  const c = $('hero'), W = c.width, H = c.height, scale = H * .72 / .19;
+  const c = $('hero'), W = c.width, H = c.height, scale = H * .6 / .19, half = .11 * scale;
   const hands = (frame && frame.hands && frame.hands.length) ? frame.hands : null;
   return ['Left', 'Right'].map(side => {
     const hand = hands ? hands.find(h => h.handedness === side) : null;
     if (hands && !hand) return null;
     const world = hand ? hand.skeleton : idleHand(t, side);
     const drift = hand ? (hand.image[0][0] - (side === 'Left' ? .3 : .7)) * W * .25 : 0;
-    const cx = W * (side === 'Left' ? .66 : .87) + drift, a = Math.sin(t * .4 + (side === 'Left' ? 0 : 1)) * .45;
-    return {pts: centred(world).map(p => { const r = rotateY(p, a); return [cx + r[0] * scale, H * .55 + r[1] * scale]; }), scale: scale * .022};
+    const cx = Math.max(W * .5 + half, Math.min(W - half, W * (side === 'Left' ? .64 : .85) + drift)), a = Math.sin(t * .4 + (side === 'Left' ? 0 : 1)) * .45;
+    return {pts: centred(world).map(p => { const r = rotateY(p, a); return [cx + r[0] * scale, H * .44 + r[1] * scale]; }), scale: scale * .022};
   }).filter(Boolean);
 }
 function drawHero(t) {
@@ -165,7 +165,7 @@ function drawFeed(ctx) {
   if (!fresh) {
     dotPaper(ctx, 16, .1);
     ctx.fillStyle = 'rgba(233,238,251,.6)'; ctx.font = `400 20px ${FONT}`; ctx.textAlign = 'center';
-    ctx.fillText(mode === 'camera' ? (feedStyle === 'off' ? 'Feed hidden — landmarks only' : 'Waiting for camera…') : 'Synthetic demo — no camera in demo mode', W / 2, H - 28);
+    ctx.fillText(mode === 'camera' ? (feedStyle === 'off' ? 'Feed hidden — landmarks only' : 'Waiting for camera…') : 'Synthetic demo — no camera in demo mode', W / 2, 42);
     return;
   }
   if (feedStyle === 'raw') { ctx.drawImage(feed, 0, 0, W, H); return; }
@@ -194,6 +194,9 @@ function drawLive() {
   const c = $('live-canvas'), ctx = c.getContext('2d'), W = c.width, H = c.height;
   drawFeed(ctx);
   const hands = frame && frame.hands ? frame.hands : [];
+  chip(ctx, 'HAND TRACKING', 20, 20, INK, 20);
+  chip(ctx, `${fps.toFixed(1).padStart(4, '0')} FPS`, W - 160, 20, INK, 20);
+  chip(ctx, `${String(hands.length).padStart(2, '0')} HANDS  /  ${(frame ? frame.source : mode).toUpperCase()}`, 20, H - 58, INK, 18);
   hands.forEach(hand => {
     const color = COLORS[hand.handedness] || INK;
     const xy = hand.image.map(p => [p[0] * W, p[1] * H]);
@@ -219,9 +222,6 @@ function drawLive() {
     const focus = frame.focus === hand.handedness ? '  ·  focus' : '';
     chip(ctx, `${hand.handedness.toUpperCase()}  /  ${state}${focus}`, lo[0], lo[1] >= 70 ? lo[1] - 54 : hi[1] + 10, color);
   });
-  chip(ctx, 'HAND TRACKING', 20, 20, INK, 20);
-  chip(ctx, `${fps.toFixed(1).padStart(4, '0')} FPS`, W - 160, 20, INK, 20);
-  chip(ctx, `${String(hands.length).padStart(2, '0')} HANDS  /  ${(frame ? frame.source : mode).toUpperCase()}`, 20, H - 58, INK, 18);
 }
 
 // ---------- twin projection ----------
