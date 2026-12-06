@@ -86,7 +86,7 @@ def demo_hands(t):
     left, _ = demo(t+.37)
     left[:, 0] *= -1
     left_image = left*2.5 + [.3+.08*np.sin(t*.5), .72, 0]
-    right_image = right_image + [.2, 0, 0]
+    right_image = right_image + [.12, 0, 0]
     return [dict(handedness="Left", world=left.tolist(), image=left_image.tolist()),
             dict(handedness="Right", world=right.tolist(), image=right_image.tolist())]
 
