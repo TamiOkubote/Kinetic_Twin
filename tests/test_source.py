@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 import numpy as np
 from kinetic_twin.source import CameraSource, DemoSource, camera_device
-from kinetic_twin.core import assign_hands
+from kinetic_twin.core import assign_hands, demo_hands
 
 
 def fake_cv2():
@@ -85,3 +85,8 @@ def test_assign_hands_keeps_adjacent_hands():
         image=[[x+.01*(i%2),.4+.005*i,0] for i in range(21)]
         return dict(handedness=label,score=score,world=[[0,0,0]]*21,image=image)
     assert [h['handedness'] for h in assign_hands([bar('Left',.30,.9),bar('Right',.32,.8)])]==['Left','Right']
+
+
+def test_demo_right_index_reaches_a_reaction_target():
+    tips=[np.array(next(h for h in demo_hands(t) if h['handedness']=='Right')['image'][8][:2]) for t in np.linspace(0,20,2000)]
+    assert min(np.linalg.norm(p-[.8,.25]) for p in tips) <= .045

@@ -207,7 +207,8 @@ function drawLive() {
     const color = COLORS[hand.handedness] || INK;
     const xy = hand.image.map(p => [p[0] * W, p[1] * H]);
     const xs = xy.map(p => p[0]), ys = xy.map(p => p[1]);
-    const lo = [Math.min(...xs) - 26, Math.min(...ys) - 26], hi = [Math.max(...xs) + 26, Math.max(...ys) + 26];
+    const lo = [Math.max(3, Math.min(...xs) - 26), Math.max(3, Math.min(...ys) - 26)];
+    const hi = [Math.min(W - 3, Math.max(...xs) + 26), Math.min(H - 3, Math.max(...ys) + 26)];
     ctx.lineCap = ctx.lineJoin = 'round';
     ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.strokeRect(lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]);
     ctx.lineWidth = 5;
