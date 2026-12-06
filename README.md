@@ -1,6 +1,6 @@
 # KineticTwin
 
-A standalone, local-first hand motion lab: a calibrated geometric twin, 100 ms ghost prediction, raw motion analysis and a spatial reaction task. Python + MediaPipe + OpenCV + FastAPI/WebSocket, with a dependency-free blueprint-grid Canvas interface with varsity lettering and holographic halftone hands. It tracks up to **two hands**, overlays landmarks on the live camera feed and rotates projected 3D skeletons of both hands.
+A standalone, local-first hand motion lab: a calibrated geometric twin, 100 ms ghost prediction, raw motion analysis and a spatial reaction task. Python + MediaPipe + OpenCV + FastAPI/WebSocket, with a dependency-free blueprint-grid Canvas interface with varsity lettering and white halftone and dithered hands. It tracks up to **two hands**, overlays landmarks on the live camera feed and rotates projected 3D skeletons of both hands.
 
 **Engineering MVP, not a medical device.** No diagnosis, neurological inference, clinical scoring, trained motion predictor or physics simulation is claimed. MediaPipe itself uses pretrained computer vision models; the downstream twin and analytics are deterministic.
 
@@ -44,7 +44,7 @@ The **Hand reconstruction** panel shows the camera with each hand's skeleton, la
 | Ghost | Constant velocity extrapolation by 100 ms, then bone constraint projection |
 | NeuroHand | Opt-in in-memory raw landmark capture, JSON export, Welch PSD, thumb–index tapping timestamps/rate/interval variability |
 | ReflexAI | Random foreperiod, target display acknowledgement, onset/arrival times, response and movement durations, path efficiency, tracking-gap invalidation and timeout |
-| Interface | Blueprint-grid theme with varsity (jersey-style) lettering and holographic halftone hands, camera feed with landmark overlay (raw/halftone/landmarks-only), rotatable two-hand 3D projection, predicted ghosts, live angles, image-space target, spectral plot and quality messages |
+| Interface | Blueprint-grid theme with varsity (jersey-style) lettering and white halftone and dithered hands, camera feed with landmark overlay (raw/halftone/landmarks-only), rotatable two-hand 3D projection, predicted ghosts, live angles, image-space target, spectral plot and quality messages |
 
 ### Capture and analysis
 

@@ -7,8 +7,7 @@ const INK = '#0b1a52', PAPER = '#1a3a9c', LINE = '#e9eefb', AMBER = '#ff6a2b';
 const FONT = 'Graduate, "Arial Black", sans-serif';
 const PALM = [0, 1, 5, 9, 13, 17];
 const KNUCKLES = [[5, 9], [9, 13], [13, 17]];
-const RAMP = ' .:-=+*#%@';
-const HUES = 14;
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + .5) / 16);
 
 let edges = [], target = null, trialTimer = null, frame = null, mode = 'demo';
 let feed = null, feedAt = 0, decoding = false, fps = 0, lastStamp = null;
@@ -63,14 +62,16 @@ function centred(points) {
   return points.map(p => [p[0] - m[0], p[1] - m[1], p[2] - m[2]]);
 }
 function rotateY(p, a) { return [p[0] * Math.cos(a) + p[2] * Math.sin(a), p[1], -p[0] * Math.sin(a) + p[2] * Math.cos(a)]; }
-function holoHue(x, y, t) { return 190 + 115 * (.5 + .5 * Math.sin(x * .011 + y * .007 - t * 1.1)); }
 
 // ---------- halftone renderer ----------
 const mask = document.createElement('canvas');
 const maskCtx = mask.getContext('2d', {willReadFrequently: true});
 
-/** Rasterise hands (canvas-space 2D points) into a coarse coverage grid, then redraw it as dots or glyphs. */
-function halftoneHands(ctx, hands, {cell, t, glyph = false, thickness = 1}) {
+const tile = document.createElement('canvas');
+const tileCtx = tile.getContext('2d');
+
+/** Rasterise hands (canvas-space 2D points) into a soft tone map, then print it in white as halftone dots or ordered dither. */
+function halftoneHands(ctx, hands, {cell, t, dither = false, thickness = .6}) {
   const W = ctx.canvas.width, H = ctx.canvas.height, cols = Math.ceil(W / cell), rows = Math.ceil(H / cell);
   mask.width = cols; mask.height = rows;
   maskCtx.clearRect(0, 0, cols, rows);
@@ -79,43 +80,49 @@ function halftoneHands(ctx, hands, {cell, t, glyph = false, thickness = 1}) {
   hands.forEach(({pts, scale}) => {
     const q = pts.map(p => [p[0] / cell, p[1] / cell]);
     const w = scale * thickness / cell;
+    maskCtx.filter = `blur(${Math.max(.5, w * .3)}px)`;
+    maskCtx.globalAlpha = .72;
     maskCtx.beginPath();
     PALM.forEach((i, k) => k ? maskCtx.lineTo(...q[i]) : maskCtx.moveTo(...q[i]));
     maskCtx.closePath(); maskCtx.fill();
+    maskCtx.globalAlpha = 1;
     maskCtx.lineWidth = w * 1.4; maskCtx.stroke();
     edges.forEach(([a, b]) => {
       maskCtx.lineWidth = w * (b % 4 === 0 ? .8 : 1);
       maskCtx.beginPath(); maskCtx.moveTo(...q[a]); maskCtx.lineTo(...q[b]); maskCtx.stroke();
     });
   });
+  maskCtx.filter = 'none';
   const data = maskCtx.getImageData(0, 0, cols, rows).data;
-  const buckets = Array.from({length: HUES}, () => []);
+  const tone = (x, y, cx, cy) => {
+    const a = data[(y * cols + x) * 4 + 3] / 255;
+    return a < .04 ? 0 : a * (.68 + .32 * Math.sin((cx * .6 - cy) * .012 - t * 1.4)) * (1 - .25 * cy / H);
+  };
+  if (dither) {
+    tile.width = cols; tile.height = rows;
+    const out = tileCtx.createImageData(cols, rows), px = out.data;
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      if (tone(x, y, x * cell, y * cell) <= BAYER[(y & 3) * 4 + (x & 3)]) continue;
+      const i = (y * cols + x) * 4;
+      px[i] = 233; px[i + 1] = 238; px[i + 2] = 251; px[i + 3] = 255;
+    }
+    tileCtx.putImageData(out, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tile, 0, 0, cols * cell, rows * cell);
+    ctx.imageSmoothingEnabled = true;
+    return;
+  }
+  ctx.fillStyle = LINE; ctx.beginPath();
   for (let y = 0; y < rows; y++) {
     const glitch = Math.sin(y * .9 + t * 7) > .985 ? cell * .6 : 0;
     for (let x = 0; x < cols; x++) {
-      const a = data[(y * cols + x) * 4 + 3] / 255;
-      if (a < .04) continue;
       const cx = x * cell + cell / 2 + glitch, cy = y * cell + cell / 2;
-      const k = Math.min(HUES - 1, Math.floor((holoHue(cx, cy, t) - 190) / 115 * HUES));
-      buckets[k].push(cx, cy, a);
+      const r = cell * .58 * Math.sqrt(tone(x, y, cx, cy));
+      if (r < .35) continue;
+      ctx.moveTo(cx + r, cy); ctx.arc(cx, cy, r, 0, 6.2832);
     }
   }
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = `700 ${cell * 1.05}px "JetBrains Mono", Consolas, monospace`;
-  buckets.forEach((b, k) => {
-    if (!b.length) return;
-    ctx.fillStyle = `hsl(${190 + (k + .5) * 115 / HUES} 95% 70%)`;
-    if (glyph) {
-      for (let i = 0; i < b.length; i += 3) ctx.fillText(RAMP[Math.max(1, Math.round(b[i + 2] * (RAMP.length - 1)))], b[i], b[i + 1]);
-    } else {
-      ctx.beginPath();
-      for (let i = 0; i < b.length; i += 3) {
-        const r = cell * .5 * Math.sqrt(b[i + 2]);
-        ctx.moveTo(b[i] + r, b[i + 1]); ctx.arc(b[i], b[i + 1], r, 0, 6.2832);
-      }
-      ctx.fill();
-    }
-  });
+  ctx.fill();
 }
 
 /** Blueprint sheet: fine grid every `cell` px, heavier rule every 5 cells. */
@@ -130,7 +137,7 @@ function dotPaper(ctx, cell = 14, alpha = .08) {
   });
 }
 
-// ---------- hero: holographic glyph hands ----------
+// ---------- hero: white halftone hands ----------
 function heroHands(t) {
   const c = $('hero'), W = c.width, H = c.height, scale = H * .6 / .19, half = .11 * scale;
   const hands = (frame && frame.hands && frame.hands.length) ? frame.hands : null;
@@ -146,7 +153,7 @@ function heroHands(t) {
 function drawHero(t) {
   const c = $('hero'), ctx = c.getContext('2d');
   dotPaper(ctx, 28, .1);
-  halftoneHands(ctx, heroHands(t), {cell: 11, t, glyph: true});
+  halftoneHands(ctx, heroHands(t), {cell: 9, t});
 }
 
 // ---------- live camera overlay ----------
@@ -165,7 +172,7 @@ function drawFeed(ctx) {
   if (!fresh) {
     dotPaper(ctx, 16, .1);
     ctx.fillStyle = 'rgba(233,238,251,.6)'; ctx.font = `400 20px ${FONT}`; ctx.textAlign = 'center';
-    ctx.fillText(mode === 'camera' ? (feedStyle === 'off' ? 'Feed hidden — landmarks only' : 'Waiting for camera…') : 'Synthetic demo — no camera in demo mode', W / 2, 42);
+    ctx.fillText(mode === 'camera' ? (feedStyle === 'off' ? 'Feed hidden — landmarks only' : 'Waiting for camera…') : 'Synthetic demo — no camera in demo mode', W / 2, H - 30);
     return;
   }
   if (feedStyle === 'raw') { ctx.drawImage(feed, 0, 0, W, H); return; }
@@ -194,9 +201,8 @@ function drawLive() {
   const c = $('live-canvas'), ctx = c.getContext('2d'), W = c.width, H = c.height;
   drawFeed(ctx);
   const hands = frame && frame.hands ? frame.hands : [];
-  chip(ctx, 'HAND TRACKING', 20, 20, INK, 20);
+  chip(ctx, `HAND TRACKING  /  ${String(hands.length).padStart(2, '0')} HANDS  /  ${(frame ? frame.source : mode).toUpperCase()}`, 20, 20, INK, 20);
   chip(ctx, `${fps.toFixed(1).padStart(4, '0')} FPS`, W - 160, 20, INK, 20);
-  chip(ctx, `${String(hands.length).padStart(2, '0')} HANDS  /  ${(frame ? frame.source : mode).toUpperCase()}`, 20, H - 58, INK, 18);
   hands.forEach(hand => {
     const color = COLORS[hand.handedness] || INK;
     const xy = hand.image.map(p => [p[0] * W, p[1] * H]);
@@ -239,15 +245,15 @@ function drawTwin(t) {
     const o = offset[side], r = rotateY([p[0] + o[0], p[1] + o[1], p[2] + o[2]], a);
     return [W / 2 + r[0] * scale, H * .52 + r[1] * scale];
   };
-  halftoneHands(ctx, hands.map(h => ({pts: h.skeleton.map(p => project(p, h.handedness)), scale: scale * .02})), {cell: 7, t});
+  halftoneHands(ctx, hands.map(h => ({pts: h.skeleton.map(p => project(p, h.handedness)), scale: scale * .02})), {cell: 3, t, dither: true});
   hands.forEach(h => {
     const color = COLORS[h.handedness] || INK;
     const draw = (pts, dashed) => {
       const q = pts.map(p => project(p, h.handedness));
       ctx.setLineDash(dashed ? [6, 6] : []);
-      ctx.strokeStyle = dashed ? color : LINE; ctx.lineWidth = dashed ? 2 : 1.5;
+      ctx.strokeStyle = dashed ? color : INK; ctx.lineWidth = dashed ? 2 : 1.5;
       ctx.beginPath(); edges.forEach(([i, j]) => { ctx.moveTo(...q[i]); ctx.lineTo(...q[j]); }); ctx.stroke();
-      if (!dashed) { ctx.fillStyle = LINE; q.forEach(p => { ctx.beginPath(); ctx.arc(...p, 3, 0, 6.2832); ctx.fill(); }); }
+      if (!dashed) { ctx.fillStyle = INK; q.forEach(p => { ctx.beginPath(); ctx.arc(...p, 3, 0, 6.2832); ctx.fill(); }); }
     };
     draw(h.ghost, true); draw(h.skeleton, false);
     ctx.setLineDash([]);
