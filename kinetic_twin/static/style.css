@@ -66,4 +66,4 @@ pre{white-space:pre-wrap;font:11px/1.8 var(--font);letter-spacing:.4px;color:var
 .angle strong{display:block;font-weight:400;color:var(--line);font-size:19px;margin-top:4px;letter-spacing:1px;text-shadow:2px 2px 0 var(--sky)}
 footer{padding:24px 0;color:var(--muted);font-size:11px;line-height:1.7}
 @keyframes holo{to{background-position:300% 0}}
-@media(max-width:980px){.grid{grid-template-columns:1fr}nav{display:none}.masthead,main{padding-left:18px;padding-right:18px}.hero-copy{flex-direction:column;align-items:flex-start;gap:8px}}
+@media(max-width:980px){.grid{grid-template-columns:1fr}nav{display:none}.masthead,main{padding-left:18px;padding-right:18px}.hero-copy{position:static;flex-direction:column;align-items:flex-start;gap:8px;padding:0 22px 22px}}
