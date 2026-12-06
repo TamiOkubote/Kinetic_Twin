@@ -2,8 +2,9 @@ const $ = id => document.getElementById(id);
 const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
 socket.binaryType = 'blob';
 
-const COLORS = {Left: '#00b8a9', Right: '#7a4dff'};
-const INK = '#1c2654', PAPER = '#f2f0ea', AMBER = '#ff6a2b';
+const COLORS = {Left: '#4fe3ff', Right: '#ffc72c'};
+const INK = '#0b1a52', PAPER = '#1a3a9c', LINE = '#e9eefb', AMBER = '#ff6a2b';
+const FONT = 'Graduate, "Arial Black", sans-serif';
 const PALM = [0, 1, 5, 9, 13, 17];
 const KNUCKLES = [[5, 9], [9, 13], [13, 17]];
 const RAMP = ' .:-=+*#%@';
@@ -103,7 +104,7 @@ function halftoneHands(ctx, hands, {cell, t, glyph = false, thickness = 1}) {
   ctx.font = `700 ${cell * 1.05}px "JetBrains Mono", Consolas, monospace`;
   buckets.forEach((b, k) => {
     if (!b.length) return;
-    ctx.fillStyle = `hsl(${190 + (k + .5) * 115 / HUES} 85% 47%)`;
+    ctx.fillStyle = `hsl(${190 + (k + .5) * 115 / HUES} 95% 70%)`;
     if (glyph) {
       for (let i = 0; i < b.length; i += 3) ctx.fillText(RAMP[Math.max(1, Math.round(b[i + 2] * (RAMP.length - 1)))], b[i], b[i + 1]);
     } else {
@@ -117,13 +118,16 @@ function halftoneHands(ctx, hands, {cell, t, glyph = false, thickness = 1}) {
   });
 }
 
+/** Blueprint sheet: fine grid every `cell` px, heavier rule every 5 cells. */
 function dotPaper(ctx, cell = 14, alpha = .08) {
   const {width: W, height: H} = ctx.canvas;
   ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = `rgba(28,38,84,${alpha})`;
-  ctx.beginPath();
-  for (let y = cell / 2; y < H; y += cell) for (let x = cell / 2; x < W; x += cell) { ctx.moveTo(x + 1.3, y); ctx.arc(x, y, 1.3, 0, 6.2832); }
-  ctx.fill();
+  [[cell, alpha * .9], [cell * 5, alpha * 2.4]].forEach(([step, a]) => {
+    ctx.strokeStyle = `rgba(233,238,251,${a})`; ctx.lineWidth = 1; ctx.beginPath();
+    for (let x = .5; x < W; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+    for (let y = .5; y < H; y += step) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+    ctx.stroke();
+  });
 }
 
 // ---------- hero: holographic glyph hands ----------
@@ -141,18 +145,18 @@ function heroHands(t) {
 }
 function drawHero(t) {
   const c = $('hero'), ctx = c.getContext('2d');
-  ctx.fillStyle = '#fbfaf6'; ctx.fillRect(0, 0, c.width, c.height);
+  dotPaper(ctx, 28, .1);
   halftoneHands(ctx, heroHands(t), {cell: 11, t, glyph: true});
 }
 
 // ---------- live camera overlay ----------
 function chip(ctx, text, x, y, color, size = 22) {
-  ctx.font = `700 ${size}px "Helvetica Neue", Arial, sans-serif`;
+  ctx.font = `400 ${size}px ${FONT}`;
   const w = ctx.measureText(text).width + size * 1.1, h = size * 1.7;
   x = Math.max(0, Math.min(x, ctx.canvas.width - w)); y = Math.max(0, Math.min(y, ctx.canvas.height - h));
-  ctx.fillStyle = 'rgba(251,250,246,.92)'; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = 'rgba(11,26,82,.88)'; ctx.fillRect(x, y, w, h);
   ctx.fillStyle = color; ctx.fillRect(x, y, 4, h);
-  ctx.fillStyle = INK; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = LINE; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillText(text, x + size * .6, y + h / 2 + 1);
 }
 function drawFeed(ctx) {
@@ -160,7 +164,7 @@ function drawFeed(ctx) {
   const fresh = feed && feedStyle !== 'off' && performance.now() - feedAt < 1500;
   if (!fresh) {
     dotPaper(ctx, 16, .1);
-    ctx.fillStyle = 'rgba(28,38,84,.45)'; ctx.font = '600 20px "Helvetica Neue", Arial, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(233,238,251,.6)'; ctx.font = `400 20px ${FONT}`; ctx.textAlign = 'center';
     ctx.fillText(mode === 'camera' ? (feedStyle === 'off' ? 'Feed hidden — landmarks only' : 'Waiting for camera…') : 'Synthetic demo — no camera in demo mode', W / 2, H - 28);
     return;
   }
@@ -176,10 +180,10 @@ function drawFeed(ctx) {
   }
   const range = Math.max(40, hi - lo);
   ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = INK; ctx.beginPath();
+  ctx.fillStyle = LINE; ctx.beginPath();
   for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-    const dark = 1 - Math.min(1, (lum[y * cols + x] - lo) / range);
-    const r = cell * .56 * Math.sqrt(dark);
+    const light = Math.min(1, (lum[y * cols + x] - lo) / range);
+    const r = cell * .56 * Math.sqrt(light);
     if (r < .4) continue;
     const cx = x * cell + cell / 2, cy = y * cell + cell / 2;
     ctx.moveTo(cx + r, cy); ctx.arc(cx, cy, r, 0, 6.2832);
@@ -241,9 +245,9 @@ function drawTwin(t) {
     const draw = (pts, dashed) => {
       const q = pts.map(p => project(p, h.handedness));
       ctx.setLineDash(dashed ? [6, 6] : []);
-      ctx.strokeStyle = dashed ? color : INK; ctx.lineWidth = dashed ? 2 : 1.5;
+      ctx.strokeStyle = dashed ? color : LINE; ctx.lineWidth = dashed ? 2 : 1.5;
       ctx.beginPath(); edges.forEach(([i, j]) => { ctx.moveTo(...q[i]); ctx.lineTo(...q[j]); }); ctx.stroke();
-      if (!dashed) { ctx.fillStyle = INK; q.forEach(p => { ctx.beginPath(); ctx.arc(...p, 3, 0, 6.2832); ctx.fill(); }); }
+      if (!dashed) { ctx.fillStyle = LINE; q.forEach(p => { ctx.beginPath(); ctx.arc(...p, 3, 0, 6.2832); ctx.fill(); }); }
     };
     draw(h.ghost, true); draw(h.skeleton, false);
     ctx.setLineDash([]);
@@ -268,7 +272,7 @@ function drawTarget() {
   }
   (frame && frame.hands ? frame.hands : []).forEach(h => {
     const focus = h.handedness === frame.focus;
-    ctx.fillStyle = focus ? COLORS[h.handedness] : 'rgba(28,38,84,.25)';
+    ctx.fillStyle = focus ? COLORS[h.handedness] : 'rgba(233,238,251,.35)';
     ctx.strokeStyle = INK; ctx.lineWidth = focus ? 2 : 0;
     ctx.beginPath(); ctx.arc(h.image[8][0] * W, h.image[8][1] * H, focus ? 8 : 5, 0, 6.2832); ctx.fill();
     if (focus) ctx.stroke();
@@ -321,10 +325,10 @@ function onAnalysis(m) {
   dotPaper(ctx, 10, .08);
   if (!m.valid) return;
   const max = Math.max(...m.power, 1e-20);
-  ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath();
+  ctx.strokeStyle = COLORS.Right; ctx.lineWidth = 2; ctx.beginPath();
   m.power.forEach((v, i) => { const x = i / (m.power.length - 1) * c.width, y = c.height - 25 - v / max * (c.height - 45); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
   ctx.stroke();
-  ctx.fillStyle = INK; ctx.font = '600 12px "Helvetica Neue", Arial, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillStyle = LINE; ctx.font = `400 11px ${FONT}`; ctx.textAlign = 'left';
   ctx.fillText(`0 Hz                     Welch PSD · ${m.hand || ''} hand                     ${m.frequencies.at(-1).toFixed(1)} Hz`, 10, c.height - 8);
 }
 socket.onmessage = e => {
