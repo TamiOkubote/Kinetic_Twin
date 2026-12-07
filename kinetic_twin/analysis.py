@@ -166,7 +166,8 @@ def _bilateral(per, series):
     common = sorted(set(series["Left"]) & set(series["Right"]))
     if len(common) < 120: return {**out, "correlation": None, "lag_ms": None, "coherence": None}
     t = np.array(common)
-    if np.any(np.diff(t) <= 0): return {**out, "correlation": None, "lag_ms": None, "coherence": None}
+    # Paired samples must be continuous; don't interpolate across intervals where either hand was untracked.
+    if np.any(np.diff(t) <= 0) or np.max(np.diff(t)) > .15: return {**out, "correlation": None, "lag_ms": None, "coherence": None}
     fs = 1/np.median(np.diff(t))
     grid = np.arange(t[0], t[-1], 1/fs)
     sig = []
