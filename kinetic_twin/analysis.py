@@ -178,7 +178,8 @@ def _bilateral(per, series):
     n = len(grid)
     xc = [float(np.mean(sig[0][max(0, -l):n-max(0, l)]*sig[1][max(0, l):n-max(0, -l)])) for l in lags]
     best = int(np.argmax(np.abs(xc)))
-    f, c = coherence(sig[0], sig[1], fs=fs, nperseg=min(256, n))
+    # Several averaged segments; a single segment makes coherence identically 1.
+    f, c = coherence(sig[0], sig[1], fs=fs, nperseg=max(16, min(128, n//4)))
     band = (f >= 1) & (f <= min(12, fs/2))
     return {**out, "correlation": xc[best], "lag_ms": float(lags[best]/fs*1000),
             "coherence": float(c[band].mean()) if band.any() else None}
