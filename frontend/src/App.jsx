@@ -61,8 +61,8 @@ export default function App() {
     const onPop = () => setIndex(sceneFromHash());
     const onKey = e => {
       if (e.target.closest('input, textarea, select')) return;
-      if (e.key === 'ArrowRight' || e.key === 'PageDown') setIndex(i => { const n = Math.min(SCENES.length - 1, i + 1); history.pushState(null, '', `#/${SCENES[n].id}`); return n; });
-      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') setIndex(i => { const n = Math.max(0, i - 1); history.pushState(null, '', `#/${SCENES[n].id}`); return n; });
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') setIndex(i => { const n = Math.min(SCENES.length - 1, i + 1); if (n !== i) history.pushState(null, '', `#/${SCENES[n].id}`); return n; });
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') setIndex(i => { const n = Math.max(0, i - 1); if (n !== i) history.pushState(null, '', `#/${SCENES[n].id}`); return n; });
       else if (/^[1-5]$/.test(e.key)) go(+e.key - 1);
     };
     addEventListener('popstate', onPop);
