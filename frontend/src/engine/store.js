@@ -35,7 +35,7 @@ export function setFeed(style) {
 export function startTrial() {
   state.target = null;
   state.trialPending = true;
-  state.reaction = 'Hold still. Wait for the target…';
+  state.reaction = 'Hold still — target coming…';
   emit();
   trialTimer = setTimeout(() => {
     state.trialPending = false;
