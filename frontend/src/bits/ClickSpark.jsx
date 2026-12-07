@@ -315,6 +315,8 @@ const ClickSpark = forwardRef(
           width: `${box.right - box.left}px`,
           height: `${box.bottom - box.top}px`,
           display: 'block',
+          background: 'transparent',
+          border: '0',
           pointerEvents: 'none'
         });
         canvas.setAttribute('aria-hidden', 'true');
