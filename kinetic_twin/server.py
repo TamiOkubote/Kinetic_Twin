@@ -94,7 +94,7 @@ def create_app(source_factory=None):
                     elif command == "displayed" and pending and msg.get("id") == pending["id"] and last:
                         now = time.perf_counter()
                         if now-pending["sent"] < 1 and now-last["timestamp"] < .15:
-                            trial, trial_hand, reported = Reaction(pending["target"], now, last["image"][8][:2]), focus, False
+                            trial, trial_hand, reported = Reaction(pending["target"], now, last["image"][8][:2], last["timestamp"]), focus, False
                             if hasattr(source, "reach"): source.reach(pending["target"], focus)
                         pending = None
                     raw = await asyncio.to_thread(source.read)

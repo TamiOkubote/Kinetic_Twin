@@ -190,17 +190,18 @@ def _bilateral(per, series):
 
 class Reaction:
     """Normalized image-space task, server monotonic clock, display-acknowledged."""
-    def __init__(self, target, t, start):
+    def __init__(self, target, t, start, start_t=None):
         self.target = np.asarray(target)
         self.start = np.asarray(start)
         self.previous = self.start.copy()
-        self.stimulus = self.last = t
+        self.stimulus = t
+        self.last = t if start_t is None else min(t, start_t)  # when `start` was actually sampled
         self.onset = self.arrival = None
         self.path = 0.
         self.status = "active"
         self.fast_frames = 0
         self.candidate = None
-        self.trajectory = [(0., *map(float, self.start))]
+        self.trajectory = [(float(self.last-t), *map(float, self.start))]
 
     def update(self, t, point):
         if self.status != "active": return
