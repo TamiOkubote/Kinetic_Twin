@@ -1,12 +1,37 @@
+import random
 import time
 from pathlib import Path
 from .core import assign_hands, demo_hands
 
 
 class DemoSource:
+    """Synthetic hands. `reach` makes one index tip perform a minimum-jerk pointing movement."""
+    def __init__(self):
+        self.motion, self.offset = None, (0., 0.)
+
+    def reach(self, target, hand):
+        t = time.perf_counter()
+        delay, duration = random.uniform(.2, .4), random.uniform(.4, .75)
+        origin = self.offset if self.motion and self.motion["hand"] == hand else (0., 0.)
+        self.motion = dict(target=target[:2], hand=hand, origin=origin, start=t+delay, end=t+delay+duration)
+
     def read(self):
         t = time.perf_counter()
-        return dict(timestamp=t, hands=demo_hands(t), source="demo")
+        hands = demo_hands(t)
+        m = self.motion
+        if m:
+            tau = min(1, max(0, (t-m["start"])/(m["end"]-m["start"])))
+            blend = 10*tau**3-15*tau**4+6*tau**5
+            hold = t-m["end"]
+            fade = max(0, 1-(hold-.6)/.6) if hold > .6 else 1
+            if hold > 1.2: self.motion = None
+            for h in hands:
+                if h["handedness"] == m["hand"]:
+                    dx, dy = (fade*((1-blend)*m["origin"][i]+blend*(m["target"][i]-h["image"][8][i])) for i in range(2))
+                    self.offset = (dx, dy)
+                    h["image"] = [[x+dx, y+dy, z] for x, y, z in h["image"]]
+        else: self.offset = (0., 0.)
+        return dict(timestamp=t, hands=hands, source="demo")
 
     def close(self): pass
 

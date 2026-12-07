@@ -42,9 +42,9 @@ The **Hand reconstruction** panel shows the camera with each hand's skeleton, la
 | Twin | Median length calibration across 30 frames; 20 tree-bone constraints; 15 geometric interior angles |
 | Filtering | Time-aware exponential smoothing with 45 ms time constant; resets after gaps over 250 ms |
 | Ghost | Constant velocity extrapolation by 100 ms, then bone constraint projection |
-| NeuroHand | Opt-in in-memory raw landmark capture, JSON export, Welch PSD, thumb–index tapping timestamps/rate/interval variability |
-| ReflexAI | Random foreperiod, target display acknowledgement, onset/arrival times, response and movement durations, path efficiency, tracking-gap invalidation and timeout |
-| Interface | Blueprint-grid theme with varsity (jersey-style) lettering and white halftone and dithered hands, camera feed with landmark overlay (raw/halftone/landmarks-only), rotatable two-hand 3D projection, predicted ghosts, live angles, image-space target, spectral plot and quality messages |
+| NeuroHand | Opt-in in-memory raw landmark capture of both hands, JSON export; per-hand Welch PSD with band-power shares (1–4/4–8/8–12 Hz), spectral entropy and peak prominence, 4–12 Hz oscillation RMS (mm), log dimensionless jerk smoothness, tap rate with 95% bootstrap CI, rhythm CV and tap-amplitude trend, PCA posture synergies and k-means pose states; bilateral asymmetry, cross-correlation/lag and coherence; live joint angles and session range of motion for both hands |
+| ReflexAI | Random foreperiod, target display acknowledgement, onset/arrival times, response and movement durations, path efficiency, peak speed, sub-movements, Fitts' index of difficulty and throughput, path replay and speed profile; per-hand session median/mean/SD/IQR, bootstrap CI, learning trend, IQR outliers and Fitts' law fit (R²); tracking-gap invalidation, timeout and cancellation |
+| Interface | React scene app (Home, Live, Twin, Reflex, Capture) with GSAP blueprint-wipe transitions, Vanta NET background, Lenis smooth scrolling and React Bits text/cursor effects; blueprint-grid theme with varsity (jersey-style) lettering and white halftone and dithered hands, camera feed with landmark overlay (raw/halftone/landmarks-only), rotatable two-hand 3D projection, predicted ghosts, live angles, image-space target, spectral plot and quality messages |
 
 ### Capture and analysis
 
@@ -58,7 +58,9 @@ Taps use raw thumb–index distance normalized by palm width (index-to-little MC
 
 ### Reaction task and timing limitations
 
-Keep the index fingertip still and click **Start reaction trial**. After a random 1–3 second wait, move the green cursor to the amber circle. The browser acknowledges target display after two animation callbacks. The server records acknowledgement receipt as `stimulus_timestamp`, movement onset after two consecutive samples above 0.12 normalized units/s and 0.015 displacement, and first target entry within radius 0.045 as arrival. Reaction latency = onset − stimulus; movement duration = arrival − onset. Path efficiency = endpoint displacement / accumulated path from stimulus, bounded to [0,1]. The task times out after ten seconds and invalidates on tracking loss or a gap above 150 ms.
+All analytics are exploratory signal and kinematic descriptions computed locally with NumPy/SciPy (deterministic seeds for bootstrap and k-means); they are not clinical scores. In demo mode the synthetic Right hand performs a minimum-jerk reach to each target so the analytics can be previewed; it is not a human result.
+
+Keep the index fingertip still and click **Start reaction trial**. After a random 1–3 second wait, move the green cursor to the amber circle. The browser acknowledges target display after two animation callbacks. The server records acknowledgement receipt as `stimulus_timestamp`, movement onset after two consecutive samples above 0.12 normalized units/s and 0.015 displacement, and first target entry within radius 0.045 as arrival. Reaction latency = onset − stimulus; movement duration = arrival − onset. Path efficiency = endpoint displacement / accumulated path from stimulus, bounded to [0,1]. The task times out after ten seconds, invalidates on tracking loss or a gap above 150 ms, and is cancelled when you leave the Reflex scene. The target is only shown (and timed) while it is fully on screen.
 
 These are **software timing estimates**. Acknowledgement receipt is a display proxy, not measured photon onset; camera exposure, inference, sampling, display refresh and local transport add uncertainty. No human cognitive latency is isolated. Targets use normalized 2D image space; this MVP does not test absolute 3D reaching. Synthetic demo movement may miss targets and time out; its outputs are not human results.
 
@@ -70,23 +72,43 @@ Synthetic two-hand demo ──────────────────�
                          ├─ Twin per hand: calibration → smoothing → fixed bones → ghost
                          ├─ Capture: raw arrays → quality → Welch / tapping
                          └─ ReflexAI: image fingertip → event timestamps / path
-                              FastAPI WebSocket → local Canvas dashboard
+                              FastAPI WebSocket → local React + Canvas scene app
 ```
 
 `core.py` contains geometry; `analysis.py` contains signal/reaction algorithms; `source.py` isolates webcam access; `server.py` owns a single bounded session. Camera work runs off the async event loop. The CLI binds only to `127.0.0.1`; Host and WebSocket Origin checks restrict browser access. Do not expose this unauthenticated development server publicly or run multiple workers. One dashboard session is supported at a time.
+
+## Scenes and animation
+
+The dashboard is a single-page React app split into five scenes instead of one long scroll: **01 Home** (opening hologram), **02 Live** (hand reconstruction), **03 Twin** (projection), **04 Reflex** and **05 Capture** (NeuroHand + joint angles). Switch with the top nav, the scene cards, the *Next scene* buttons, the bottom dock, the arrow keys or keys 1–5; each scene has its own URL hash (`#/live`, …) so browser back/forward works.
+
+- **GSAP** drives the blueprint wipe between scenes, the staggered scene entrances and Twin view presets.
+- **Vanta.js** (NET) draws a faint white node network over the blueprint grid that reacts to the pointer.
+- **Lenis** smooth-scrolls scenes taller than the window.
+- **React Bits** components (SplitText, DecryptedText, CountUp, Magnet, SpotlightCard, ClickSpark) animate titles, labels, numbers, buttons, panels and clicks. They are vendored in `frontend/src/bits/` under their MIT + Commons Clause license.
+
+The Home hands are always synthetic, so showing your hands to the camera never distorts them (the pointer only tilts them). In Twin projection each hand rotates about its own centre in a fixed column, so the two twins stay apart at every angle; drag the canvas, use the slider/presets, or toggle **Auto orbit**. Animations are skipped when the OS requests reduced motion.
+
+The built UI is committed in `kinetic_twin/static/`, so running KineticTwin needs only Python. To change the UI, install Node 20+ and run:
+
+```bash
+cd frontend
+npm ci
+npm run build   # writes kinetic_twin/static/
+npm run dev     # optional: Vite dev server on :5173, proxying /ws to a running backend on :8000
+```
 
 ## Tests
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
-node --check kinetic_twin/static/app.js  # optional JavaScript syntax check
+cd frontend; npm ci; npm run build  # frontend build check
 ```
 
 The suite covers bone invariance, velocity extrapolation and gap reset, malformed landmarks and timestamps, joint angles, known-frequency PSD, tapping rates, quality rejection, reaction event timing/path/timeout, two-hand slot assignment and duplicate suppression, camera preview streaming, and integrated WebSocket capture/export and origin rejection. CI runs the camera-free suite on Windows and Linux. See `VALIDATION.md` for actual local verification and limits.
 
 ## License and provenance
 
-Original KineticTwin code is MIT licensed. Inspiration: [chrisoh-zip/hand-tracking-model](https://github.com/chrisoh-zip/hand-tracking-model), specifically the hand tracking concept referenced in the project brief. The repository was inspected on 2026-11-28 and no license file was visible. **No source code or assets were copied from it.** Implementation uses the documented MediaPipe Tasks APIs independently. The Graduate varsity font is bundled under the SIL Open Font License (`kinetic_twin/static/fonts/OFL.txt`).
+Original KineticTwin code is MIT licensed. Inspiration: [chrisoh-zip/hand-tracking-model](https://github.com/chrisoh-zip/hand-tracking-model), specifically the hand tracking concept referenced in the project brief. The repository was inspected on 2026-11-28 and no license file was visible. **No source code or assets were copied from it.** Implementation uses the documented MediaPipe Tasks APIs independently. The Graduate varsity font is bundled under the SIL Open Font License (`frontend/public/fonts/OFL.txt`).
 
 References: [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/python), [SciPy Welch](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.welch.html). Third-party dependencies and Google's separately downloaded model retain their own terms; this project's MIT license does not relicense them. The model is not bundled in this repository.
 

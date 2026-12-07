@@ -7,3 +7,4 @@ dist/
 models/
 captures/
 *.jsonl
+frontend/node_modules/

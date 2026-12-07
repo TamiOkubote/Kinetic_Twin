@@ -57,3 +57,62 @@ def test_cross_origin_rejected():
     with TestClient(create_app()) as client:
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect('/ws',headers={'origin':'https://untrusted.example'}):pass
+
+
+def test_home_serves_built_scene_app_and_its_assets():
+    import re
+    with TestClient(create_app()) as client:
+        html = client.get("/").text
+        assets = re.findall(r'(?:src|href)="(/static/assets/[^"]+)"', html)
+        assert any(a.endswith(".js") for a in assets) and any(a.endswith(".css") for a in assets)
+        for a in assets:
+            assert client.get(a).status_code == 200
+        assert client.get("/static/fonts/Graduate-Regular.ttf").status_code == 200
+
+
+def test_cancel_ends_active_reaction_trial():
+    with TestClient(create_app()) as client:
+        with client.websocket_connect('/ws') as ws:
+            assert ws.receive_json()['type']=='hello'
+            ws.send_json({'command':'cancel'})
+            until(ws,'frame')
+            msg={}
+            for _ in range(20):
+                ws.send_json({'command':'trial'})
+                for _ in range(4):
+                    msg=ws.receive_json()
+                    if msg.get('type')=='target':break
+                if msg.get('type')=='target':break
+            else:raise AssertionError('no target')
+            ws.send_json({'command':'displayed','id':msg['id']})
+            for _ in range(10):
+                frame=until(ws,'frame')
+                if frame['trial']:break
+            assert frame['trial']['status']=='active'
+            ws.send_json({'command':'cancel'})
+            for _ in range(3):frame=until(ws,'frame')
+            assert frame['trial']['status']=='cancelled'
+
+
+def test_demo_trial_completes_and_reports_session_summary():
+    with TestClient(create_app()) as client:
+        with client.websocket_connect('/ws') as ws:
+            assert ws.receive_json()['type']=='hello'
+            until(ws,'frame')
+            for _ in range(20):
+                ws.send_json({'command':'trial'})
+                msg={}
+                for _ in range(4):
+                    msg=ws.receive_json()
+                    if msg.get('type')=='target': break
+                if msg.get('type')=='target': break
+            else: raise AssertionError('no target')
+            ws.send_json({'command':'displayed','id':msg['id']})
+            summary=until(ws,'trial_summary')
+            result=summary['result']
+            assert result['status']=='complete' and result['hand']=='Right' and result['trial']==1
+            assert 100 < result['reaction_ms'] < 1000 and result['submovements'] >= 1 and len(result['speed'])==len(result['trajectory'])
+            assert summary['summary']['completed']==1 and summary['summary']['hands']['Right']['n']==1
+            ws.send_json({'command':'cancel'})
+            for _ in range(3): frame=until(ws,'frame')
+            assert frame['trial'] is None

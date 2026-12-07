@@ -79,3 +79,62 @@ def test_reaction_missing_and_timeout():
     r=Reaction([.8,.5],0,[.2,.5])
     for t in np.arange(.03,10.1,.03):r.update(t,[.2,.5])
     assert r.status=='timeout'
+
+
+def test_capture_analyzes_both_hands_and_compares_them():
+    from kinetic_twin.core import demo_hands
+    from kinetic_twin.analysis import analyze_capture
+    rows = []
+    for i in range(300):
+        hands = [{k: h[k] for k in ("handedness", "world", "image")} for h in demo_hands(i/30)]
+        rows.append({"timestamp": i/30, "handedness": "Right", "world": hands[-1]["world"], "hands": hands})
+    result = analyze_capture(rows, "Right")
+    assert result["hand"] == "Right" and result["valid"]
+    for side in ("Left", "Right"):
+        hand = result["hands"][side]
+        assert hand["valid"] and abs(hand["tap_rate_hz"]-2) < .2 and abs(hand["peak_hz"]-6) < .5
+        assert abs(sum(hand["band_fractions"].values())-1) < .05 and hand["band_fractions"]["4-8 Hz"] > .9
+        assert hand["pca_components_90"] >= 1 and abs(sum(hand["pose_states"]["occupancy"])-1) < 1e-9
+        assert hand["smoothness_ldlj"] < 0 and hand["oscillation_rms_mm"] > 0
+    bilateral = result["bilateral"]
+    assert bilateral["symmetry_pct"]["tap_rate_hz"] < 5 and -1 <= bilateral["correlation"] <= 1 and 0 <= bilateral["coherence"] <= 1
+
+
+def test_trial_summary_statistics_and_fitts_fit():
+    from kinetic_twin.analysis import summarize_trials
+    history = [{"trial": i+1, "hand": "Right", "status": "complete", "reaction_ms": 300+10*i, "movement_ms": 200+100*ID,
+                "fitts_id_bits": ID, "path_efficiency": .9, "throughput_bits_s": ID/(.2+.1*ID)}
+               for i, ID in enumerate([1, 2, 3, 1.5, 2.5])]
+    history.append({"trial": 6, "hand": "Right", "status": "timeout", "reaction_ms": None, "movement_ms": None,
+                    "fitts_id_bits": 2, "path_efficiency": None})
+    s = summarize_trials(history)
+    right = s["hands"]["Right"]
+    assert s["total"] == 6 and s["completed"] == 5 and right["n"] == 5
+    assert right["reaction_median"] == 320 and abs(right["trend_ms_per_trial"]-10) < 1e-9
+    assert abs(right["fitts"]["b_ms_per_bit"]-100) < 1e-6 and right["fitts"]["r2"] > .999
+    assert right["reaction_ci"][0] <= right["reaction_mean"] <= right["reaction_ci"][1]
+
+
+def test_reaction_detail_has_kinematics():
+    r = Reaction([.8, .25], 0., [.2, .25])
+    for i in range(1, 30):
+        r.update(i/30, [.2+.6*min(1, max(0, (i-5)/15)), .25])
+    d = r.detail()
+    assert d["status"] == "complete" and d["submovements"] >= 1 and d["peak_speed"] > 0
+    assert abs(d["fitts_id_bits"]-np.log2(.6/.09+1)) < 1e-9 and d["throughput_bits_s"] > 0 and len(d["trajectory"]) > 5
+
+
+def test_bilateral_coherence_is_low_for_independent_hands():
+    from kinetic_twin.core import demo_hands
+    from kinetic_twin.analysis import analyze_capture
+    rng = np.random.default_rng(3)
+    rows = []
+    for i in range(300):
+        hands = [{k: h[k] for k in ("handedness", "world", "image")} for h in demo_hands(i/30)]
+        for h in hands:
+            w = np.array(h["world"]); w[8, 2] += .02*rng.normal(); h["world"] = w.tolist()
+        rows.append({"timestamp": i/30, "handedness": "Right", "world": hands[-1]["world"], "hands": hands})
+    result = analyze_capture(rows, "Right")
+    b = result["bilateral"]
+    assert b["coherence"] < .5 and -1 <= b["correlation"] <= 1
+    assert all(abs(sum(h["band_fractions"].values())-1) < 1e-9 for h in result["hands"].values())
