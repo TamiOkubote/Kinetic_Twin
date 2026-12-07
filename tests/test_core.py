@@ -122,3 +122,19 @@ def test_reaction_detail_has_kinematics():
     d = r.detail()
     assert d["status"] == "complete" and d["submovements"] >= 1 and d["peak_speed"] > 0
     assert abs(d["fitts_id_bits"]-np.log2(.6/.09+1)) < 1e-9 and d["throughput_bits_s"] > 0 and len(d["trajectory"]) > 5
+
+
+def test_bilateral_coherence_is_low_for_independent_hands():
+    from kinetic_twin.core import demo_hands
+    from kinetic_twin.analysis import analyze_capture
+    rng = np.random.default_rng(3)
+    rows = []
+    for i in range(300):
+        hands = [{k: h[k] for k in ("handedness", "world", "image")} for h in demo_hands(i/30)]
+        for h in hands:
+            w = np.array(h["world"]); w[8, 2] += .02*rng.normal(); h["world"] = w.tolist()
+        rows.append({"timestamp": i/30, "handedness": "Right", "world": hands[-1]["world"], "hands": hands})
+    result = analyze_capture(rows, "Right")
+    b = result["bilateral"]
+    assert b["coherence"] < .5 and -1 <= b["correlation"] <= 1
+    assert all(abs(sum(h["band_fractions"].values())-1) < 1e-9 for h in result["hands"].values())
