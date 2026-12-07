@@ -5,7 +5,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 export const state = {
   edges: [], target: null, frame: null, mode: 'demo', feed: null, feedAt: 0, fps: 0,
   feedStyle: localStorage.getItem('kt-feed') || 'raw', status: 'Connecting…', connected: false, fatal: false,
-  analysis: null, reaction: 'Ready for a trial', trialPending: false, targetVisible: false, lastHands: {},
+  analysis: null, reaction: 'Ready for a trial', trialPending: false, awaitingTarget: false, targetVisible: false, lastHands: {},
   analysisAt: 0, lastTrial: null, trialSummary: null, trialAt: 0, rom: {Left: {}, Right: {}},
 };
 
@@ -39,18 +39,23 @@ export function startTrial() {
   emit();
   trialTimer = setTimeout(() => {
     state.trialPending = false;
-    if (state.targetVisible) send('trial');
+    if (state.targetVisible) {
+      // Frames already in flight still carry the previous result; hold the status until the target arrives.
+      state.awaitingTarget = true;
+      send('trial');
+      trialTimer = setTimeout(() => { state.awaitingTarget = false; emit(); }, 1500);
+    }
     else state.reaction = 'Trial cancelled: keep the target area fully on screen';
     emit();
   }, 1000 + Math.random() * 2000);
 }
 export function resetRom() { state.rom = {Left: {}, Right: {}}; emit(); }
 export function cancelTrial() {
-  const active = state.trialPending || state.target;
+  const active = state.trialPending || state.awaitingTarget || state.target;
   clearTimeout(trialTimer);
   send('cancel');
   if (!active) return;
-  state.trialPending = false;
+  state.trialPending = state.awaitingTarget = false;
   state.target = null;
   state.reaction = 'Trial cancelled — scene changed';
   emit();
@@ -76,7 +81,7 @@ function onFrame(m) {
     const names = m.hands.map(h => h.handedness).join(' + ');
     state.status = m.missing ? 'Tracking lost — show one or two hands' : `${m.source.toUpperCase()} · ${names}`;
   }
-  if (m.trial && !state.trialPending) {
+  if (m.trial && !state.trialPending && !state.awaitingTarget) {
     state.reaction = JSON.stringify(m.trial, null, 2);
     if (m.trial.status !== 'active') state.target = null;
   }
@@ -92,6 +97,7 @@ export function connect() {
     state.connected = false;
     if (!state.fatal) state.status = 'Disconnected — refresh to reconnect';
     clearTimeout(trialTimer);
+    state.awaitingTarget = false;
     emit();
   };
   socket.onerror = () => { state.status = 'Connection error'; emit(); };
@@ -110,6 +116,8 @@ export function connect() {
     if (m.type === 'hello') { state.edges = m.edges; state.mode = m.mode; emit(); }
     if (m.type === 'target') {
       state.target = m.target;
+      state.awaitingTarget = false;
+      clearTimeout(trialTimer);
       // The Reflex scene paints every animation frame; confirm only after the target has been painted on screen.
       requestAnimationFrame(() => requestAnimationFrame(() => {
         if (state.targetVisible && document.visibilityState === 'visible') send('displayed', {id: m.id});

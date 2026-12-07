@@ -4,7 +4,7 @@ import Lenis from 'lenis';
 import ClickSpark from './bits/ClickSpark.jsx';
 import VantaNet from './components/VantaNet.jsx';
 import { SCENES } from './scenes/index.js';
-import { useEngine } from './engine/store.js';
+import { cancelTrial, useEngine } from './engine/store.js';
 import { pointer } from './pointer.js';
 
 const sceneFromHash = () => Math.max(0, SCENES.findIndex(s => `#/${s.id}` === location.hash));
@@ -30,6 +30,8 @@ export default function App() {
     if (index === shown) return;
     if (busy.current) return;  // re-checked when the running transition settles
     busy.current = true;
+    // Cancel before the wipe covers the Reflex target, otherwise it reads as "not on screen".
+    if (SCENES[shown].id === 'reflex') cancelTrial();
     const forward = index > shown, el = wipe.current;
     el.querySelector('.wipe-num').textContent = String(index + 1).padStart(2, '0');
     el.querySelector('.wipe-title').textContent = SCENES[index].title;

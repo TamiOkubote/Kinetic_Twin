@@ -40,7 +40,7 @@ export default function Reflex({go, index, next}) {
     startTrial();
   };
   const live = s.frame && s.frame.trial && s.frame.trial.status === 'active';
-  const status = s.trialPending ? 'Hold still — target coming…' : live ? 'Go! Move to the target' : s.reaction.startsWith('{') ? (t ? `Last: ${STATUS[t.status] || t.status}` : 'Ready') : s.reaction;
+  const status = s.trialPending || s.awaitingTarget ? 'Hold still — target coming…' : live ? 'Go! Move to the target' : s.reaction.startsWith('{') ? (t ? `Last: ${STATUS[t.status] || t.status}` : 'Ready') : s.reaction;
   return (
     <div className="scene">
       <SceneTitle index={index} title="ReflexAI" tag="Spatial target · kinematics · session stats" />
