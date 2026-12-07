@@ -57,3 +57,14 @@ def test_cross_origin_rejected():
     with TestClient(create_app()) as client:
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect('/ws',headers={'origin':'https://untrusted.example'}):pass
+
+
+def test_home_serves_built_scene_app_and_its_assets():
+    import re
+    with TestClient(create_app()) as client:
+        html = client.get("/").text
+        assets = re.findall(r'(?:src|href)="(/static/assets/[^"]+)"', html)
+        assert any(a.endswith(".js") for a in assets) and any(a.endswith(".css") for a in assets)
+        for a in assets:
+            assert client.get(a).status_code == 200
+        assert client.get("/static/fonts/Graduate-Regular.ttf").status_code == 200

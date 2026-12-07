@@ -44,7 +44,7 @@ The **Hand reconstruction** panel shows the camera with each hand's skeleton, la
 | Ghost | Constant velocity extrapolation by 100 ms, then bone constraint projection |
 | NeuroHand | Opt-in in-memory raw landmark capture, JSON export, Welch PSD, thumb–index tapping timestamps/rate/interval variability |
 | ReflexAI | Random foreperiod, target display acknowledgement, onset/arrival times, response and movement durations, path efficiency, tracking-gap invalidation and timeout |
-| Interface | Blueprint-grid theme with varsity (jersey-style) lettering and white halftone and dithered hands, camera feed with landmark overlay (raw/halftone/landmarks-only), rotatable two-hand 3D projection, predicted ghosts, live angles, image-space target, spectral plot and quality messages |
+| Interface | React scene app (Home, Live, Twin, Reflex, Capture) with GSAP blueprint-wipe transitions, Vanta NET background, Lenis smooth scrolling and React Bits text/cursor effects; blueprint-grid theme with varsity (jersey-style) lettering and white halftone and dithered hands, camera feed with landmark overlay (raw/halftone/landmarks-only), rotatable two-hand 3D projection, predicted ghosts, live angles, image-space target, spectral plot and quality messages |
 
 ### Capture and analysis
 
@@ -70,23 +70,43 @@ Synthetic two-hand demo ──────────────────�
                          ├─ Twin per hand: calibration → smoothing → fixed bones → ghost
                          ├─ Capture: raw arrays → quality → Welch / tapping
                          └─ ReflexAI: image fingertip → event timestamps / path
-                              FastAPI WebSocket → local Canvas dashboard
+                              FastAPI WebSocket → local React + Canvas scene app
 ```
 
 `core.py` contains geometry; `analysis.py` contains signal/reaction algorithms; `source.py` isolates webcam access; `server.py` owns a single bounded session. Camera work runs off the async event loop. The CLI binds only to `127.0.0.1`; Host and WebSocket Origin checks restrict browser access. Do not expose this unauthenticated development server publicly or run multiple workers. One dashboard session is supported at a time.
+
+## Scenes and animation
+
+The dashboard is a single-page React app split into five scenes instead of one long scroll: **01 Home** (opening hologram), **02 Live** (hand reconstruction), **03 Twin** (projection), **04 Reflex** and **05 Capture** (NeuroHand + joint angles). Switch with the top nav, the scene cards, the *Next scene* buttons, the bottom dock, the arrow keys or keys 1–5; each scene has its own URL hash (`#/live`, …) so browser back/forward works.
+
+- **GSAP** drives the blueprint wipe between scenes, the staggered scene entrances and Twin view presets.
+- **Vanta.js** (NET) draws a faint white node network over the blueprint grid that reacts to the pointer.
+- **Lenis** smooth-scrolls scenes taller than the window.
+- **React Bits** components (SplitText, DecryptedText, CountUp, Magnet, SpotlightCard, ClickSpark) animate titles, labels, numbers, buttons, panels and clicks. They are vendored in `frontend/src/bits/` under their MIT + Commons Clause license.
+
+The Home hands are always synthetic, so showing your hands to the camera never distorts them (the pointer only tilts them). In Twin projection each hand rotates about its own centre in a fixed column, so the two twins stay apart at every angle; drag the canvas, use the slider/presets, or toggle **Auto orbit**. Animations are skipped when the OS requests reduced motion.
+
+The built UI is committed in `kinetic_twin/static/`, so running KineticTwin needs only Python. To change the UI, install Node 20+ and run:
+
+```bash
+cd frontend
+npm ci
+npm run build   # writes kinetic_twin/static/
+npm run dev     # optional: Vite dev server on :5173, proxying /ws to a running backend on :8000
+```
 
 ## Tests
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
-node --check kinetic_twin/static/app.js  # optional JavaScript syntax check
+cd frontend; npm ci; npm run build  # frontend build check
 ```
 
 The suite covers bone invariance, velocity extrapolation and gap reset, malformed landmarks and timestamps, joint angles, known-frequency PSD, tapping rates, quality rejection, reaction event timing/path/timeout, two-hand slot assignment and duplicate suppression, camera preview streaming, and integrated WebSocket capture/export and origin rejection. CI runs the camera-free suite on Windows and Linux. See `VALIDATION.md` for actual local verification and limits.
 
 ## License and provenance
 
-Original KineticTwin code is MIT licensed. Inspiration: [chrisoh-zip/hand-tracking-model](https://github.com/chrisoh-zip/hand-tracking-model), specifically the hand tracking concept referenced in the project brief. The repository was inspected on 2026-11-28 and no license file was visible. **No source code or assets were copied from it.** Implementation uses the documented MediaPipe Tasks APIs independently. The Graduate varsity font is bundled under the SIL Open Font License (`kinetic_twin/static/fonts/OFL.txt`).
+Original KineticTwin code is MIT licensed. Inspiration: [chrisoh-zip/hand-tracking-model](https://github.com/chrisoh-zip/hand-tracking-model), specifically the hand tracking concept referenced in the project brief. The repository was inspected on 2026-11-28 and no license file was visible. **No source code or assets were copied from it.** Implementation uses the documented MediaPipe Tasks APIs independently. The Graduate varsity font is bundled under the SIL Open Font License (`frontend/public/fonts/OFL.txt`).
 
 References: [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/python), [SciPy Welch](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.welch.html). Third-party dependencies and Google's separately downloaded model retain their own terms; this project's MIT license does not relicense them. The model is not bundled in this repository.
 
