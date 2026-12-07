@@ -53,9 +53,11 @@ def analyze(rows):
 
 def _spectral(f, power, signal, fs, peak):
     band = (f >= 1) & (f <= min(12, fs/2))
-    total = float(trapezoid(power[band], f[band])) if band.sum() > 1 else 0.
-    fractions = {name: (float(trapezoid(power[(f >= lo) & (f <= hi)], f[(f >= lo) & (f <= hi)]))/total
-                        if total > 0 and ((f >= lo) & (f <= hi)).sum() > 1 else 0.) for name, (lo, hi) in BANDS.items()}
+    # Each bin belongs to exactly one band (half-open, last band closed) so shares sum to 1.
+    total = float(power[band].sum())
+    top = max(hi for lo, hi in BANDS.values())
+    fractions = {name: float(power[band & (f >= lo) & ((f < hi) | ((hi == top) & (f <= hi)))].sum()/total) if total > 0 else 0.
+                 for name, (lo, hi) in BANDS.items()}
     q = power[band]/power[band].sum() if power[band].sum() > 0 else None
     entropy = float(-(q*np.log(q+1e-30)).sum()/np.log(len(q))) if q is not None and len(q) > 1 else None
     prominence = float(10*np.log10(power[band].max()/np.median(power[band]))) if peak is not None and np.median(power[band]) > 0 else None
