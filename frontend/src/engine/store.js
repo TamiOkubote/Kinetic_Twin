@@ -5,7 +5,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 export const state = {
   edges: [], target: null, frame: null, mode: 'demo', feed: null, feedAt: 0, fps: 0,
   feedStyle: localStorage.getItem('kt-feed') || 'raw', status: 'Connecting…', connected: false, fatal: false,
-  analysis: null, reaction: 'Ready for a trial', trialPending: false, lastHands: {},
+  analysis: null, reaction: 'Ready for a trial', trialPending: false, targetVisible: false, lastHands: {},
 };
 
 let socket = null, version = 0, queued = false, decoding = false, lastStamp = null, trialTimer = null;
@@ -36,7 +36,12 @@ export function startTrial() {
   state.trialPending = true;
   state.reaction = 'Hold still. Wait for the target…';
   emit();
-  trialTimer = setTimeout(() => { send('trial'); state.trialPending = false; emit(); }, 1000 + Math.random() * 2000);
+  trialTimer = setTimeout(() => {
+    state.trialPending = false;
+    if (state.targetVisible) send('trial');
+    else state.reaction = 'Trial cancelled: keep the target area fully on screen';
+    emit();
+  }, 1000 + Math.random() * 2000);
 }
 export function cancelTrial() {
   if (!state.trialPending) return;
@@ -92,8 +97,11 @@ export function connect() {
     if (m.type === 'hello') { state.edges = m.edges; state.mode = m.mode; emit(); }
     if (m.type === 'target') {
       state.target = m.target;
-      // The Reflex scene paints every animation frame; confirm only after the target has been painted.
-      requestAnimationFrame(() => requestAnimationFrame(() => send('displayed', {id: m.id})));
+      // The Reflex scene paints every animation frame; confirm only after the target has been painted on screen.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (state.targetVisible && document.visibilityState === 'visible') send('displayed', {id: m.id});
+        else { state.target = null; state.reaction = 'Trial not started: the target area was not fully on screen'; emit(); }
+      }));
     }
     if (m.type === 'frame') onFrame(m);
     if (m.type === 'analysis') { state.analysis = m; emit(); }
