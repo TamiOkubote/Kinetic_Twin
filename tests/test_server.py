@@ -68,3 +68,27 @@ def test_home_serves_built_scene_app_and_its_assets():
         for a in assets:
             assert client.get(a).status_code == 200
         assert client.get("/static/fonts/Graduate-Regular.ttf").status_code == 200
+
+
+def test_cancel_ends_active_reaction_trial():
+    with TestClient(create_app()) as client:
+        with client.websocket_connect('/ws') as ws:
+            assert ws.receive_json()['type']=='hello'
+            ws.send_json({'command':'cancel'})
+            until(ws,'frame')
+            msg={}
+            for _ in range(20):
+                ws.send_json({'command':'trial'})
+                for _ in range(4):
+                    msg=ws.receive_json()
+                    if msg.get('type')=='target':break
+                if msg.get('type')=='target':break
+            else:raise AssertionError('no target')
+            ws.send_json({'command':'displayed','id':msg['id']})
+            for _ in range(10):
+                frame=until(ws,'frame')
+                if frame['trial']:break
+            assert frame['trial']['status']=='active'
+            ws.send_json({'command':'cancel'})
+            for _ in range(3):frame=until(ws,'frame')
+            assert frame['trial']['status']=='cancelled'

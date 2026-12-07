@@ -70,6 +70,9 @@ def create_app(source_factory=None):
                     elif command == "focus" and msg.get("hand") in HANDS and msg["hand"] != focus:
                         focus, recording, pending = msg["hand"], False, None
                         if trial and trial.status == "active": trial.status = "invalid_hand_changed"
+                    elif command == "cancel":
+                        pending = None
+                        if trial and trial.status == "active": trial.status = "cancelled"
                     elif command == "preview" and hasattr(source, "preview"):
                         source.preview = bool(msg.get("enabled"))
                     elif command == "record": rows.clear(); recording = True

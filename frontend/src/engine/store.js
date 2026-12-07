@@ -44,9 +44,12 @@ export function startTrial() {
   }, 1000 + Math.random() * 2000);
 }
 export function cancelTrial() {
-  if (!state.trialPending) return;
+  const active = state.trialPending || state.target;
   clearTimeout(trialTimer);
+  send('cancel');
+  if (!active) return;
   state.trialPending = false;
+  state.target = null;
   state.reaction = 'Trial cancelled — scene changed';
   emit();
 }
