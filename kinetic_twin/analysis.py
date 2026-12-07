@@ -178,7 +178,8 @@ def _bilateral(per, series):
     max_lag = int(.5*fs)
     lags = np.arange(-max_lag, max_lag+1)
     n = len(grid)
-    xc = [float(np.mean(sig[0][max(0, -l):n-max(0, l)]*sig[1][max(0, l):n-max(0, -l)])) for l in lags]
+    xc = [float(np.corrcoef(sig[0][max(0, -l):n-max(0, l)], sig[1][max(0, l):n-max(0, -l)])[0, 1]) for l in lags]
+    xc = [0. if not np.isfinite(v) else v for v in xc]
     best = int(np.argmax(np.abs(xc)))
     # Several averaged segments; a single segment makes coherence identically 1.
     f, c = coherence(sig[0], sig[1], fs=fs, nperseg=max(16, min(128, n//4)))
