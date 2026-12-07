@@ -49,7 +49,7 @@ def create_app(source_factory=None):
                 source = await asyncio.to_thread(factory)
                 twins, rows = {hand: Twin() for hand in HANDS}, deque(maxlen=18000)
                 recording, trial, pending, last, focus = False, None, None, None, None
-                history, reported = [], True
+                history, reported, trial_count = [], True, 0
                 commands = asyncio.Queue(maxsize=64)
                 async def receive_commands():
                     try:
@@ -124,7 +124,8 @@ def create_app(source_factory=None):
                         if trial: trial.update(stamp, primary["image"][8][:2])
                     if trial and not reported and trial.status != "active":
                         reported = True
-                        detail = {**trial.detail(), "hand":trial_hand, "trial":len(history)+1}
+                        trial_count += 1
+                        detail = {**trial.detail(), "hand":trial_hand, "trial":trial_count}
                         history.append(detail)
                         if len(history) > 200: history.pop(0)
                         await ws.send_json({"type":"trial_summary", "result":detail, "summary":summarize_trials(history)})
