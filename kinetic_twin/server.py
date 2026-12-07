@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .core import Twin, EDGES, HANDS
-from .analysis import analyze, Reaction
+from .analysis import analyze_capture, summarize_trials, Reaction
 from .source import DemoSource, CameraSource
 
 STATIC = Path(__file__).parent / "static"
@@ -49,6 +49,7 @@ def create_app(source_factory=None):
                 source = await asyncio.to_thread(factory)
                 twins, rows = {hand: Twin() for hand in HANDS}, deque(maxlen=18000)
                 recording, trial, pending, last, focus = False, None, None, None, None
+                history, reported = [], True
                 commands = asyncio.Queue(maxsize=64)
                 async def receive_commands():
                     try:
@@ -73,6 +74,7 @@ def create_app(source_factory=None):
                     elif command == "cancel":
                         pending = None
                         if trial and trial.status == "active": trial.status = "cancelled"
+                        elif reported: trial = None
                     elif command == "preview" and hasattr(source, "preview"):
                         source.preview = bool(msg.get("enabled"))
                     elif command == "record": rows.clear(); recording = True
@@ -81,8 +83,8 @@ def create_app(source_factory=None):
                         await ws.send_json({"type":"export", "schema_version":2, "clock":"server perf_counter seconds",
                                             "focus":rows[0]["handedness"] if rows else focus, "rows":list(rows)})
                     elif command == "analyze":
-                        await ws.send_json({"type":"analysis", "hand":rows[0]["handedness"] if rows else focus,
-                                            **analyze(list(rows))})
+                        await ws.send_json({"type":"analysis",
+                                            **analyze_capture(list(rows), rows[0]["handedness"] if rows else focus)})
                     elif command == "trial" and last is not None:
                         target = [secrets.choice([.2,.8]), secrets.choice([.25,.65])]
                         if sum((target[i]-last["image"][8][i])**2 for i in range(2)) > .04:
@@ -92,7 +94,8 @@ def create_app(source_factory=None):
                     elif command == "displayed" and pending and msg.get("id") == pending["id"] and last:
                         now = time.perf_counter()
                         if now-pending["sent"] < 1 and now-last["timestamp"] < .15:
-                            trial = Reaction(pending["target"], now, last["image"][8][:2])
+                            trial, trial_hand, reported = Reaction(pending["target"], now, last["image"][8][:2]), focus, False
+                            if hasattr(source, "reach"): source.reach(pending["target"], focus)
                         pending = None
                     raw = await asyncio.to_thread(source.read)
                     stamp = raw["timestamp"]
@@ -119,6 +122,12 @@ def create_app(source_factory=None):
                                                               for h in hands]})
                             else: recording = False
                         if trial: trial.update(stamp, primary["image"][8][:2])
+                    if trial and not reported and trial.status != "active":
+                        reported = True
+                        detail = {**trial.detail(), "hand":trial_hand, "trial":len(history)+1}
+                        history.append(detail)
+                        if len(history) > 200: history.pop(0)
+                        await ws.send_json({"type":"trial_summary", "result":detail, "summary":summarize_trials(history)})
                     await ws.send_json({"type":"frame", "timestamp":stamp, "source":raw["source"],
                                         "missing":not hands, "hands":hands, "focus":focus,
                                         "focus_tracked":primary is not None, "warnings":warnings,

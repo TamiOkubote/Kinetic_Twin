@@ -42,8 +42,8 @@ The **Hand reconstruction** panel shows the camera with each hand's skeleton, la
 | Twin | Median length calibration across 30 frames; 20 tree-bone constraints; 15 geometric interior angles |
 | Filtering | Time-aware exponential smoothing with 45 ms time constant; resets after gaps over 250 ms |
 | Ghost | Constant velocity extrapolation by 100 ms, then bone constraint projection |
-| NeuroHand | Opt-in in-memory raw landmark capture, JSON export, Welch PSD, thumb–index tapping timestamps/rate/interval variability |
-| ReflexAI | Random foreperiod, target display acknowledgement, onset/arrival times, response and movement durations, path efficiency, tracking-gap invalidation and timeout |
+| NeuroHand | Opt-in in-memory raw landmark capture of both hands, JSON export; per-hand Welch PSD with band-power shares (1–4/4–8/8–12 Hz), spectral entropy and peak prominence, 4–12 Hz oscillation RMS (mm), log dimensionless jerk smoothness, tap rate with 95% bootstrap CI, rhythm CV and tap-amplitude trend, PCA posture synergies and k-means pose states; bilateral asymmetry, cross-correlation/lag and coherence; live joint angles and session range of motion for both hands |
+| ReflexAI | Random foreperiod, target display acknowledgement, onset/arrival times, response and movement durations, path efficiency, peak speed, sub-movements, Fitts' index of difficulty and throughput, path replay and speed profile; per-hand session median/mean/SD/IQR, bootstrap CI, learning trend, IQR outliers and Fitts' law fit (R²); tracking-gap invalidation, timeout and cancellation |
 | Interface | React scene app (Home, Live, Twin, Reflex, Capture) with GSAP blueprint-wipe transitions, Vanta NET background, Lenis smooth scrolling and React Bits text/cursor effects; blueprint-grid theme with varsity (jersey-style) lettering and white halftone and dithered hands, camera feed with landmark overlay (raw/halftone/landmarks-only), rotatable two-hand 3D projection, predicted ghosts, live angles, image-space target, spectral plot and quality messages |
 
 ### Capture and analysis
@@ -57,6 +57,8 @@ PSD uses wrist-relative index-tip **z**, linear detrending and SciPy Welch with 
 Taps use raw thumb–index distance normalized by palm width (index-to-little MCP). Hysteresis arms above 0.55 and counts a closing crossing below 0.30, with a 150 ms refractory interval. Incomplete initial pinches are not counted. These heuristic thresholds need validation for any specific application. Demo deliberately includes approximately 2 Hz pinches and a 6 Hz depth oscillation.
 
 ### Reaction task and timing limitations
+
+All analytics are exploratory signal and kinematic descriptions computed locally with NumPy/SciPy (deterministic seeds for bootstrap and k-means); they are not clinical scores. In demo mode the synthetic Right hand performs a minimum-jerk reach to each target so the analytics can be previewed; it is not a human result.
 
 Keep the index fingertip still and click **Start reaction trial**. After a random 1–3 second wait, move the green cursor to the amber circle. The browser acknowledges target display after two animation callbacks. The server records acknowledgement receipt as `stimulus_timestamp`, movement onset after two consecutive samples above 0.12 normalized units/s and 0.015 displacement, and first target entry within radius 0.045 as arrival. Reaction latency = onset − stimulus; movement duration = arrival − onset. Path efficiency = endpoint displacement / accumulated path from stimulus, bounded to [0,1]. The task times out after ten seconds, invalidates on tracking loss or a gap above 150 ms, and is cancelled when you leave the Reflex scene. The target is only shown (and timed) while it is fully on screen.
 

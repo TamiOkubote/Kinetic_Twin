@@ -6,5 +6,5 @@ export default defineConfig({
   plugins: [react()],
   base: '/static/',
   build: { outDir: '../kinetic_twin/static', emptyOutDir: true, chunkSizeWarningLimit: 1200 },
-  server: { proxy: { '/ws': { target: 'ws://127.0.0.1:8000', ws: true } } },
+  server: { proxy: { '/ws': { target: process.env.KT_BACKEND || 'ws://127.0.0.1:8000', ws: true } } },
 });

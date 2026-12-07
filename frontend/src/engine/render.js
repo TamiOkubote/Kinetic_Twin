@@ -277,6 +277,7 @@ export function drawTarget(canvas, s, t) {
     ctx.strokeStyle = `rgba(255,106,43,${1 - pulse})`; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.ellipse(tx, ty, RX * (1 + pulse), RY * (1 + pulse), 0, 0, 6.2832); ctx.stroke();
   }
+  if (!s.target && s.lastTrial) drawTrialReplay(ctx, s.lastTrial, (performance.now() - s.trialAt) / 1600);
   const frame = s.frame;
   (frame && frame.hands ? frame.hands : []).forEach(h => {
     const focus = h.handedness === frame.focus;
@@ -298,4 +299,115 @@ export function drawSpectrum(canvas, m) {
   ctx.stroke();
   ctx.fillStyle = LINE; ctx.font = `400 11px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   ctx.fillText(`0 Hz                     Welch PSD · ${m.hand || ''} hand                     ${m.frequencies.at(-1).toFixed(1)} Hz`, 10, canvas.height - 8);
+}
+
+// ---------- analytics charts (progress 0→1 animates the draw-in) ----------
+const ease = p => 1 - Math.pow(1 - Math.max(0, Math.min(1, p)), 3);
+function label(ctx, text, x, y, color = LINE, align = 'left', size = 11) {
+  ctx.fillStyle = color; ctx.font = `400 ${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'alphabetic'; ctx.fillText(text, x, y);
+}
+
+/** Both hands' Welch spectra overlaid, peaks marked. */
+export function drawSpectra(canvas, a, progress) {
+  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, p = ease(progress);
+  dotPaper(ctx, 10, .08);
+  const hands = a && a.hands ? Object.entries(a.hands).filter(([, h]) => h.valid) : [];
+  if (!hands.length) { label(ctx, 'Spectrum appears after a valid capture', W / 2, H / 2, 'rgba(233,238,251,.55)', 'center'); return; }
+  const fmax = Math.min(12, Math.max(...hands.map(([, h]) => h.frequencies.at(-1))));
+  // Scale to the 1 Hz+ band so slow postural drift below 1 Hz doesn't flatten the oscillation peaks.
+  const max = Math.max(...hands.flatMap(([, h]) => h.power.filter((_, i) => h.frequencies[i] >= 1 && h.frequencies[i] <= fmax)), 1e-20);
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 8, W, H); ctx.clip();
+  const X = f => 30 + f / fmax * (W - 50), Y = v => H - 28 - v / max * (H - 56) * p;
+  [[1, 4], [4, 8], [8, 12]].forEach(([lo, hi], i) => { if (lo < fmax) { ctx.fillStyle = `rgba(233,238,251,${.03 + i * .02})`; ctx.fillRect(X(lo), 10, X(Math.min(hi, fmax)) - X(lo), H - 38); label(ctx, `${lo}–${hi} Hz`, X(lo) + 4, 24, 'rgba(233,238,251,.5)', 'left', 9); } });
+  hands.forEach(([side, h]) => {
+    const n = h.frequencies.filter(f => f <= fmax).length, upto = Math.max(2, Math.round(n * p));
+    ctx.strokeStyle = COLORS[side]; ctx.lineWidth = 2; ctx.setLineDash(side === 'Left' ? [6, 4] : []); ctx.beginPath();
+    for (let i = 0; i < upto; i++) { const x = X(h.frequencies[i]), y = Y(h.power[i]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.globalAlpha = .12; ctx.lineTo(X(h.frequencies[upto - 1]), H - 28); ctx.lineTo(X(h.frequencies[0]), H - 28); ctx.fillStyle = COLORS[side]; ctx.fill(); ctx.globalAlpha = 1;
+    if (h.peak_hz && p > .95) {
+      const i = h.frequencies.findIndex(f => f >= h.peak_hz), x = X(h.peak_hz), y = Y(h.power[i]);
+      ctx.setLineDash([4, 4]); ctx.strokeStyle = COLORS[side]; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, H - 28); ctx.stroke(); ctx.setLineDash([]);
+      label(ctx, `${side[0]} ${h.peak_hz.toFixed(1)} Hz`, x + 5, Math.max(36, y - 6) + (side === 'Left' ? 0 : 14), COLORS[side], 'left', 10);
+    }
+  });
+  ctx.restore();
+  label(ctx, '0 Hz', 30, H - 9, LINE, 'left', 10); label(ctx, 'Welch PSD · wrist-relative index-tip depth', W / 2, H - 9, 'rgba(233,238,251,.7)', 'center', 10); label(ctx, `${fmax.toFixed(0)} Hz`, W - 20, H - 9, LINE, 'right', 10);
+}
+
+/** k-means pose-state timeline per hand. */
+export function drawPoseRibbon(canvas, a, progress) {
+  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, p = ease(progress);
+  dotPaper(ctx, 10, .06);
+  const hands = a && a.hands ? Object.entries(a.hands).filter(([, h]) => h.valid) : [];
+  const shade = ['rgba(233,238,251,.25)', 'rgba(233,238,251,.55)', 'rgba(233,238,251,.95)'];
+  hands.forEach(([side, h], row) => {
+    const labels = h.pose_states.labels, y = 14 + row * (H - 20) / 2, rh = (H - 20) / 2 - 12;
+    const shown = Math.round(labels.length * p), w = (W - 60) / labels.length;
+    label(ctx, side[0], 14, y + rh / 2 + 4, COLORS[side], 'left', 12);
+    for (let i = 0; i < shown; i++) { ctx.fillStyle = shade[labels[i]] || shade[1]; ctx.fillRect(40 + i * w, y, Math.ceil(w), rh); }
+    ctx.strokeStyle = COLORS[side]; ctx.lineWidth = 1; ctx.strokeRect(40.5, y + .5, W - 61, rh);
+  });
+}
+
+/** Reaction-time history: dots per trial, per-hand median line. */
+export function drawReactionHistory(canvas, summary, progress) {
+  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, p = ease(progress);
+  dotPaper(ctx, 10, .06);
+  const series = summary ? summary.series.slice(-30) : [];
+  if (!series.length) { label(ctx, 'Run trials to build a session history', W / 2, H / 2, 'rgba(233,238,251,.55)', 'center'); return; }
+  const done = series.filter(s => s.status === 'complete');
+  const max = Math.max(600, ...done.map(s => s.reaction_ms)) * 1.15;
+  const X = i => 40 + (i + .5) / series.length * (W - 60), Y = v => H - 24 - v / max * (H - 44);
+  [0, .5, 1].forEach(f => { const v = max * f; ctx.strokeStyle = 'rgba(233,238,251,.15)'; ctx.beginPath(); ctx.moveTo(36, Y(v)); ctx.lineTo(W - 16, Y(v)); ctx.stroke(); label(ctx, `${Math.round(v)}`, 32, Y(v) + 4, 'rgba(233,238,251,.6)', 'right', 9); });
+  Object.entries(summary.hands).forEach(([side, st]) => {
+    ctx.setLineDash([6, 5]); ctx.strokeStyle = COLORS[side]; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(36, Y(st.reaction_median)); ctx.lineTo(36 + (W - 52) * p, Y(st.reaction_median)); ctx.stroke(); ctx.setLineDash([]);
+  });
+  series.forEach((s, i) => {
+    const appear = ease(progress * series.length - i * .6);
+    if (appear <= 0) return;
+    const x = X(i);
+    if (s.status !== 'complete') { label(ctx, '×', x, H - 28, 'rgba(255,106,43,.9)', 'center', 14); return; }
+    const outlier = summary.hands[s.hand] && summary.hands[s.hand].outliers.includes(s.trial);
+    ctx.fillStyle = COLORS[s.hand]; ctx.beginPath(); ctx.arc(x, Y(s.reaction_ms * appear), outlier ? 7 : 5, 0, 6.2832); ctx.fill();
+    if (outlier) { ctx.strokeStyle = AMBER; ctx.lineWidth = 2; ctx.stroke(); }
+  });
+  label(ctx, 'reaction ms per trial · dashed = median · × = invalid/timeout', W / 2, H - 6, 'rgba(233,238,251,.7)', 'center', 9);
+}
+
+/** Speed profile of the latest trial with onset/peak markers. */
+export function drawSpeed(canvas, trial, progress) {
+  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, p = ease(progress);
+  dotPaper(ctx, 10, .06);
+  if (!trial || !trial.speed || trial.speed.length < 2) { label(ctx, 'Speed profile of the last trial', W / 2, H / 2, 'rgba(233,238,251,.55)', 'center'); return; }
+  const t = trial.trajectory.map(q => q[0]), tmax = t.at(-1) || 1, vmax = Math.max(...trial.speed, 1e-6);
+  const X = v => 10 + v / tmax * (W - 20), Y = v => H - 18 - v / vmax * (H - 34);
+  const n = Math.max(2, Math.round(trial.speed.length * p));
+  ctx.strokeStyle = COLORS[trial.hand] || LINE; ctx.lineWidth = 2; ctx.beginPath();
+  for (let i = 0; i < n; i++) i ? ctx.lineTo(X(t[i]), Y(trial.speed[i])) : ctx.moveTo(X(t[i]), Y(trial.speed[i]));
+  ctx.stroke();
+  if (trial.onset_timestamp && p > .9) {
+    const on = trial.onset_timestamp - trial.stimulus_timestamp;
+    ctx.setLineDash([3, 4]); ctx.strokeStyle = LINE; ctx.beginPath(); ctx.moveTo(X(on), 8); ctx.lineTo(X(on), H - 18); ctx.stroke(); ctx.setLineDash([]);
+    label(ctx, 'onset', X(on) + 4, 18, LINE, 'left', 9);
+  }
+  label(ctx, `speed · ${(tmax * 1000).toFixed(0)} ms`, W - 10, H - 4, 'rgba(233,238,251,.7)', 'right', 9);
+}
+
+/** Replays the last trial's fingertip path on the target canvas. */
+export function drawTrialReplay(ctx, trial, progress) {
+  if (!trial || !trial.trajectory || trial.trajectory.length < 2) return;
+  const W = ctx.canvas.width, H = ctx.canvas.height, p = ease(progress), tr = trial.trajectory;
+  const [tx, ty] = [trial.target[0] * W, trial.target[1] * H];
+  ctx.setLineDash([5, 5]); ctx.strokeStyle = 'rgba(255,106,43,.7)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.ellipse(tx, ty, .045 * W, .045 * H, 0, 0, 6.2832); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(tr[0][1] * W, tr[0][2] * H); ctx.lineTo(tx, ty); ctx.strokeStyle = 'rgba(233,238,251,.35)'; ctx.stroke(); ctx.setLineDash([]);
+  const n = Math.max(2, Math.round(tr.length * p)), vmax = Math.max(...(trial.speed || [1]), 1e-6);
+  for (let i = 1; i < n; i++) {
+    const v = trial.speed ? trial.speed[i] / vmax : .5;
+    ctx.strokeStyle = `rgba(${Math.round(233 + 22 * v)},${Math.round(238 - 39 * v)},${Math.round(251 - 207 * v)},.95)`;
+    ctx.lineWidth = 2 + 3 * v; ctx.beginPath(); ctx.moveTo(tr[i - 1][1] * W, tr[i - 1][2] * H); ctx.lineTo(tr[i][1] * W, tr[i][2] * H); ctx.stroke();
+  }
+  ctx.fillStyle = LINE; ctx.beginPath(); ctx.arc(tr[0][1] * W, tr[0][2] * H, 5, 0, 6.2832); ctx.fill();
+  label(ctx, `Trial ${trial.trial} · ${trial.status}`, 12, 20, LINE, 'left', 11);
 }

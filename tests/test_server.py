@@ -92,3 +92,27 @@ def test_cancel_ends_active_reaction_trial():
             ws.send_json({'command':'cancel'})
             for _ in range(3):frame=until(ws,'frame')
             assert frame['trial']['status']=='cancelled'
+
+
+def test_demo_trial_completes_and_reports_session_summary():
+    with TestClient(create_app()) as client:
+        with client.websocket_connect('/ws') as ws:
+            assert ws.receive_json()['type']=='hello'
+            until(ws,'frame')
+            for _ in range(20):
+                ws.send_json({'command':'trial'})
+                msg={}
+                for _ in range(4):
+                    msg=ws.receive_json()
+                    if msg.get('type')=='target': break
+                if msg.get('type')=='target': break
+            else: raise AssertionError('no target')
+            ws.send_json({'command':'displayed','id':msg['id']})
+            summary=until(ws,'trial_summary')
+            result=summary['result']
+            assert result['status']=='complete' and result['hand']=='Right' and result['trial']==1
+            assert 100 < result['reaction_ms'] < 1000 and result['submovements'] >= 1 and len(result['speed'])==len(result['trajectory'])
+            assert summary['summary']['completed']==1 and summary['summary']['hands']['Right']['n']==1
+            ws.send_json({'command':'cancel'})
+            for _ in range(3): frame=until(ws,'frame')
+            assert frame['trial'] is None
