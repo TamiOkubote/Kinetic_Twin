@@ -132,7 +132,9 @@ footer{padding:24px 0 0;color:var(--muted);font-size:11px;line-height:1.7}
   .grid,.scene-cards{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}
   .stats{grid-template-columns:1fr 1fr}
   .masthead{flex-wrap:wrap;gap:8px 16px;padding:10px 18px}nav{order:3;width:100%;overflow-x:auto}#status{font-size:10px}
-  .stage-inner{padding:16px 18px 130px}
+  .stage-inner{padding:16px 18px 24px}
+  /* In flow below the stage so it never covers scene content. */
+  .dock{position:relative;left:auto;bottom:auto;transform:none;align-self:center;flex:none;margin:6px 0 10px}
   .hero-copy{position:static;flex-direction:column;align-items:flex-start;gap:8px;padding:0 22px 22px}
   .scene-index{font-size:44px}
 }
