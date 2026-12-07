@@ -138,4 +138,4 @@ footer{padding:24px 0 0;color:var(--muted);font-size:11px;line-height:1.7}
 }
 @media(max-width:560px){.scene-cards{grid-template-columns:1fr}.nav-num{display:none}}
 @media(prefers-reduced-motion:reduce){.grid-layer{animation:none}}
-#live-canvas,#twin-canvas{width:auto;max-width:100%;max-height:calc(100vh - 290px);margin:auto}
+#live-canvas,#twin-canvas{width:auto;max-width:100%;max-height:calc(100vh - 400px);margin:auto}
