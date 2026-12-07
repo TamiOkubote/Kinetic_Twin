@@ -116,12 +116,15 @@ def create_app(source_factory=None):
                     else:
                         last = dict(timestamp=stamp, source=raw["source"], handedness=focus,
                                     world=primary["world"], image=primary["image"])
-                        if recording:
-                            if len(rows) < rows.maxlen:
-                                rows.append({**last, "hands":[{k: h[k] for k in ("handedness","world","image")}
-                                                              for h in hands]})
-                            else: recording = False
                         if trial: trial.update(stamp, primary["image"][8][:2])
+                    if recording and hands:
+                        # Keep recording the other hand while the focus hand is out of view (focus fields are null).
+                        if len(rows) < rows.maxlen:
+                            rows.append({"timestamp":stamp, "source":raw["source"], "handedness":focus,
+                                         "world":primary["world"] if primary else None,
+                                         "image":primary["image"] if primary else None,
+                                         "hands":[{k: h[k] for k in ("handedness","world","image")} for h in hands]})
+                        else: recording = False
                     if trial and not reported and trial.status != "active":
                         reported = True
                         trial_count += 1
