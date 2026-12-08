@@ -50,6 +50,7 @@ def create_app(source_factory=None):
                 twins, rows = {hand: Twin() for hand in HANDS}, deque(maxlen=18000)
                 recording, trial, pending, last, focus = False, None, None, None, None
                 history, reported, trial_count = [], True, 0
+                interval, fps, previous_stamp, per_hand = getattr(source, "interval", 1/30), 0., None, {}
                 commands = asyncio.Queue(maxsize=64)
                 async def receive_commands():
                     try:
@@ -69,7 +70,7 @@ def create_app(source_factory=None):
                     if command == "calibrate":
                         for hand in ([msg["hand"]] if msg.get("hand") in HANDS else HANDS): twins[hand] = Twin()
                     elif command == "focus" and msg.get("hand") in HANDS and msg["hand"] != focus:
-                        focus, recording, pending = msg["hand"], False, None
+                        focus, pending = msg["hand"], None  # capture keeps both hands, so recording continues
                         if trial and trial.status == "active": trial.status = "invalid_hand_changed"
                     elif command == "cancel":
                         pending = None
@@ -77,7 +78,7 @@ def create_app(source_factory=None):
                         elif reported: trial = None
                     elif command == "preview" and hasattr(source, "preview"):
                         source.preview = bool(msg.get("enabled"))
-                    elif command == "record": rows.clear(); recording = True
+                    elif command == "record": rows.clear(); per_hand.clear(); recording = True
                     elif command == "stop": recording = False
                     elif command == "export":
                         await ws.send_json({"type":"export", "schema_version":2, "clock":"server perf_counter seconds",
@@ -85,20 +86,31 @@ def create_app(source_factory=None):
                     elif command == "analyze":
                         await ws.send_json({"type":"analysis",
                                             **analyze_capture(list(rows), rows[0]["handedness"] if rows else focus)})
-                    elif command == "trial" and last is not None:
-                        target = [secrets.choice([.2,.8]), secrets.choice([.25,.65])]
-                        if sum((target[i]-last["image"][8][i])**2 for i in range(2)) > .04:
-                            pending = {"id":secrets.token_hex(8), "target":target, "sent":time.perf_counter()}
+                    elif command == "trial":
+                        if last is None:
+                            await ws.send_json({"type":"trial_rejected",
+                                                "reason":f"Show your {(focus or 'focus').lower()} hand to the camera, then start again"})
+                        else:
+                            # Any fingertip position is at least 0.36 from the opposite corner, so a target always exists.
+                            corners = [[x, y] for x in (.2, .8) for y in (.25, .65)
+                                       if sum(([x, y][i]-last["image"][8][i])**2 for i in range(2)) > .04]
+                            pending = {"id":secrets.token_hex(8), "target":secrets.choice(corners), "sent":time.perf_counter()}
                             trial = None
                             await ws.send_json({"type":"target", **pending})
-                    elif command == "displayed" and pending and msg.get("id") == pending["id"] and last:
+                    elif command == "displayed" and pending and msg.get("id") == pending["id"]:
                         now = time.perf_counter()
-                        if now-pending["sent"] < 1 and now-last["timestamp"] < .15:
+                        if last and now-pending["sent"] < 1.5 and now-last["timestamp"] < .35:
                             trial, trial_hand, reported = Reaction(pending["target"], now, last["image"][8][:2], last["timestamp"]), focus, False
                             if hasattr(source, "reach"): source.reach(pending["target"], focus)
+                        else:
+                            await ws.send_json({"type":"trial_rejected", "reason":"Lost the hand just as the target appeared, try again"})
                         pending = None
+                    tick = time.perf_counter()
                     raw = await asyncio.to_thread(source.read)
                     stamp = raw["timestamp"]
+                    if previous_stamp is not None and stamp > previous_stamp:
+                        fps = 1/(stamp-previous_stamp) if not fps else .9*fps+.1/(stamp-previous_stamp)
+                    previous_stamp = stamp
                     preview = raw.pop("preview", None)
                     if preview: await ws.send_bytes(preview)
                     hands, warnings = [], []
@@ -120,6 +132,7 @@ def create_app(source_factory=None):
                     if recording and hands:
                         # Keep recording the other hand while the focus hand is out of view (focus fields are null).
                         if len(rows) < rows.maxlen:
+                            for h in hands: per_hand[h["handedness"]] = per_hand.get(h["handedness"], 0)+1
                             rows.append({"timestamp":stamp, "source":raw["source"], "handedness":focus,
                                          "world":primary["world"] if primary else None,
                                          "image":primary["image"] if primary else None,
@@ -135,9 +148,10 @@ def create_app(source_factory=None):
                     await ws.send_json({"type":"frame", "timestamp":stamp, "source":raw["source"],
                                         "missing":not hands, "hands":hands, "focus":focus,
                                         "focus_tracked":primary is not None, "warnings":warnings,
-                                        "recording":recording, "samples":len(rows),
+                                        "recording":recording, "samples":len(rows), "samples_by_hand":per_hand,
+                                        "fps":round(fps, 1),
                                         "trial":trial.result() if trial else None})
-                    await asyncio.sleep(1/30)
+                    await asyncio.sleep(max(0, interval-(time.perf_counter()-tick)))
             except WebSocketDisconnect: pass
             except Exception as exc:
                 try: await ws.send_json({"error":str(exc)})

@@ -54,11 +54,21 @@ def test_known_frequency_and_taps():
 
 def test_quality_rejections():
     assert not analyze([])['valid']
-    data=rows();data[50]['timestamp']=data[49]['timestamp']
+    assert not analyze(rows()[:30])['valid']
+    assert not analyze(rows()[::10])['valid']  # 6 Hz is too sparse to analyse
+    data=rows()
+    for row in data: row['timestamp']*=.2  # 1.6 s long
     assert not analyze(data)['valid']
+
+
+def test_imperfect_captures_are_analysed_with_warnings():
+    data=rows();data[50]['timestamp']=data[49]['timestamp']
+    assert analyze(data)['valid']
     data=rows()
     for row in data[200:]:row['timestamp']+=.3
-    assert not analyze(data)['valid']
+    r=analyze(data); assert r['valid'] and any('dropout' in w for w in r['warnings'])
+    r=analyze(rows()[::4]); assert r['valid'] and r['sample_rate_hz']==pytest.approx(15) and r['warnings']
+    assert analyze(rows())['warnings']==[]
 
 
 def test_reaction_timestamps_efficiency():
@@ -138,3 +148,22 @@ def test_bilateral_coherence_is_low_for_independent_hands():
     b = result["bilateral"]
     assert b["coherence"] < .5 and -1 <= b["correlation"] <= 1
     assert all(abs(sum(h["band_fractions"].values())-1) < 1e-9 for h in result["hands"].values())
+
+
+def test_bilateral_uses_longest_continuous_stretch():
+    from kinetic_twin.core import demo_hands
+    from kinetic_twin.analysis import analyze_capture
+    rows = []
+    for i in range(300):
+        hands = [{k: h[k] for k in ("handedness", "world", "image")} for h in demo_hands(i/30)]
+        if 100 <= i < 115: hands = hands[1:]  # left hand drops out for 0.5 s
+        rows.append({"timestamp": i/30, "hands": hands})
+    result = analyze_capture(rows, "Right")
+    assert result["hands"]["Left"]["valid"] and result["hands"]["Right"]["valid"]
+    assert result["bilateral"]["paired_samples"] == 185 and result["bilateral"]["coherence"] is not None
+
+
+def test_camera_labels_follow_the_users_hands():
+    from kinetic_twin.source import CameraSource
+    camera = CameraSource.__new__(CameraSource)
+    assert camera.label("Left") == "Right" and camera.label("Right") == "Left"

@@ -8,22 +8,36 @@ BANDS = {"1-4 Hz": (1, 4), "4-8 Hz": (4, 8), "8-12 Hz": (8, 12)}
 FITTS_WIDTH = .09  # target diameter in normalized image units (hit radius .045)
 
 
+MIN_SAMPLES, MIN_SECONDS, MIN_RATE_HZ = 40, 2., 8.
+
+
 def analyze(rows):
-    if len(rows) < 120:
-        return {"valid": False, "issues": ["Need at least 120 tracked samples and 4 seconds"]}
+    """Exploratory measures for one hand. Only data too short or too sparse to analyse is rejected;
+    imperfect captures (slow camera, short dropouts, jitter) are analysed and flagged in `warnings`."""
+    rows = [r for r in rows if r.get("world") is not None and np.isfinite(r["timestamp"])
+            and np.isfinite(np.asarray(r["world"], float)).all()]
+    rows.sort(key=lambda r: r["timestamp"])
+    rows = [r for i, r in enumerate(rows) if i == 0 or r["timestamp"] > rows[i-1]["timestamp"]]
+    if len(rows) < MIN_SAMPLES:
+        return {"valid": False, "samples": len(rows),
+                "issues": [f"Only {len(rows)} samples of this hand; keep it in view for a few seconds"]}
     t = np.array([r["timestamp"] for r in rows])
-    p = np.array([r["world"] for r in rows])
+    p = np.array([r["world"] for r in rows], float)
     dt = np.diff(t)
-    issues = []
-    if not np.isfinite(t).all() or not np.isfinite(p).all() or np.any(dt <= 0):
-        return {"valid": False, "issues": ["Non-finite data or non-increasing timestamps"]}
-    fs = 1/np.median(dt)
-    if t[-1]-t[0] < 4: issues.append("Capture shorter than 4 seconds")
-    if fs < 20: issues.append("Sampling below 20 Hz")
-    if max(dt) > .15: issues.append("Tracking gap exceeds 150 ms")
+    fs = float(1/np.median(dt))
+    if t[-1]-t[0] < MIN_SECONDS:
+        return {"valid": False, "samples": len(rows), "sample_rate_hz": fs,
+                "issues": [f"Captured {t[-1]-t[0]:.1f} s; record at least {MIN_SECONDS:.0f} s"]}
+    if fs < MIN_RATE_HZ:
+        return {"valid": False, "samples": len(rows), "sample_rate_hz": fs,
+                "issues": [f"Tracking at {fs:.1f} Hz; need at least {MIN_RATE_HZ:.0f} Hz"]}
+    warnings = []
+    if fs < 20: warnings.append(f"Sampled at {fs:.0f} Hz, so frequencies above {fs/2:.0f} Hz are not measured")
+    gaps = dt > .25
+    if gaps.any(): warnings.append(f"{int(gaps.sum())} tracking dropout{'s' if gaps.sum() > 1 else ''} "
+                                   f"(longest {dt.max()*1000:.0f} ms) bridged by interpolation")
     jitter = float(np.std(dt)/np.mean(dt))
-    if jitter > .2: issues.append("Timing jitter exceeds 20%")
-    if issues: return {"valid": False, "issues": issues, "sample_rate_hz": float(fs)}
+    if jitter > .3: warnings.append(f"Uneven frame timing ({jitter*100:.0f}% jitter), resampled to {fs:.0f} Hz")
     grid = np.arange(t[0], t[-1], 1/fs)
     # Raw wrist-relative index-tip z, not the smoothed/predicted skeleton.
     signal = np.interp(grid, t, p[:,8,2]-p[:,0,2])
@@ -40,7 +54,7 @@ def analyze(rows):
         if armed and d < .3 and (not taps or stamp-taps[-1] > .15):
             taps.append(float(stamp)); armed = False
     intervals = np.diff(taps)
-    return {"valid": True, "issues": [], "sample_rate_hz": float(fs), "jitter_cv": jitter,
+    return {"valid": True, "issues": [], "warnings": warnings, "sample_rate_hz": float(fs), "jitter_cv": jitter,
             "duration_s": float(t[-1]-t[0]), "samples": len(rows),
             "peak_hz": peak, "frequencies": f.tolist(), "power": power.tolist(),
             "tap_count": len(taps), "tap_timestamps": taps,
@@ -164,10 +178,17 @@ def _bilateral(per, series):
     out = {"symmetry_pct": {key: _symmetry(left.get(key), right.get(key))
                             for key in ("tap_rate_hz", "peak_hz", "oscillation_rms_mm", "smoothness_ldlj")}}
     common = sorted(set(series["Left"]) & set(series["Right"]))
-    if len(common) < 120: return {**out, "correlation": None, "lag_ms": None, "coherence": None}
+    none = {**out, "correlation": None, "lag_ms": None, "coherence": None, "paired_samples": len(common)}
+    if len(common) < MIN_SAMPLES: return none
     t = np.array(common)
-    # Paired samples must be continuous; don't interpolate across intervals where either hand was untracked.
-    if np.any(np.diff(t) <= 0) or np.max(np.diff(t)) > .15: return {**out, "correlation": None, "lag_ms": None, "coherence": None}
+    # Use the longest stretch where both hands were tracked together; never interpolate across a
+    # dropout longer than 250 ms in either hand.
+    breaks = np.flatnonzero(np.diff(t) > .25)
+    starts, ends = np.r_[0, breaks+1], np.r_[breaks+1, len(t)]
+    k = int(np.argmax(ends-starts))
+    if ends[k]-starts[k] < MIN_SAMPLES: return none
+    common = common[starts[k]:ends[k]]
+    t = np.array(common)
     fs = 1/np.median(np.diff(t))
     grid = np.arange(t[0], t[-1], 1/fs)
     sig = []
@@ -185,7 +206,7 @@ def _bilateral(per, series):
     # Several averaged segments; a single segment makes coherence identically 1.
     f, c = coherence(sig[0], sig[1], fs=fs, nperseg=max(16, min(128, n//4)))
     band = (f >= 1) & (f <= min(12, fs/2))
-    return {**out, "correlation": xc[best], "lag_ms": float(lags[best]/fs*1000),
+    return {**out, "paired_samples": len(common), "correlation": xc[best], "lag_ms": float(lags[best]/fs*1000),
             "coherence": float(c[band].mean()) if band.any() else None}
 
 
@@ -206,7 +227,7 @@ class Reaction:
 
     def update(self, t, point):
         if self.status != "active": return
-        if point is None or t-self.last > .15:
+        if point is None or t-self.last > .35:
             self.status = "invalid_tracking_gap"; return
         if t-self.stimulus > 10:
             self.status = "timeout"; return

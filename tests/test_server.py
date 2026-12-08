@@ -18,11 +18,12 @@ def test_demo_capture_export_analysis():
             frame=until(ws,'frame')
             assert [h['handedness'] for h in frame['hands']]==['Left','Right']
             assert all(len(h['skeleton'])==21 and len(h['ghost'])==21 for h in frame['hands'])
-            assert frame['focus']=='Right'
+            assert frame['focus']=='Right' and 'fps' in frame
             ws.send_json({'command':'record'})
             for _ in range(5):until(ws,'frame')
             ws.send_json({'command':'stop'})
             ws.send_json({'command':'export'})
+            frame=until(ws,'frame');assert frame['samples_by_hand']['Left']>=4
             data=until(ws,'export');assert len(data['rows'])>=4
             row=data['rows'][0]
             assert 'skeleton' not in row and row['handedness']=='Right' and len(row['hands'])==2
@@ -116,3 +117,16 @@ def test_demo_trial_completes_and_reports_session_summary():
             ws.send_json({'command':'cancel'})
             for _ in range(3): frame=until(ws,'frame')
             assert frame['trial'] is None
+
+
+def test_trial_rejected_without_a_hand():
+    class Source:
+        def read(self):
+            import time
+            return dict(timestamp=time.perf_counter(),source='camera',hands=[])
+        def close(self):pass
+    with TestClient(create_app(Source)) as client:
+        with client.websocket_connect('/ws') as ws:
+            until(ws,'frame')
+            ws.send_json({'command':'trial'})
+            assert 'Show your' in until(ws,'trial_rejected')['reason']
