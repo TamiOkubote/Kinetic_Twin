@@ -167,3 +167,26 @@ def test_camera_labels_follow_the_users_hands():
     from kinetic_twin.source import CameraSource
     camera = CameraSource.__new__(CameraSource)
     assert camera.label("Left") == "Right" and camera.label("Right") == "Left"
+
+
+def test_bilateral_short_high_rate_overlap():
+    from kinetic_twin.core import demo_hands
+    from kinetic_twin.analysis import analyze_capture
+    rows = []
+    for i in range(360):  # 3 s at 120 Hz; right hand only in 45-sample bursts with 0.3 s gaps
+        hands = [{k: h[k] for k in ("handedness", "world", "image")} for h in demo_hands(i/120)]
+        if i % 81 >= 45: hands = hands[:1]
+        rows.append({"timestamp": i/120, "hands": hands})
+    b = analyze_capture(rows, "Left")["bilateral"]
+    assert b is None or b["paired_samples"] >= 40 and -1 <= b["correlation"] <= 1
+
+
+def test_bilateral_flat_hand_is_json_safe():
+    import json
+    from kinetic_twin.core import demo_hands
+    from kinetic_twin.analysis import _bilateral
+    still = np.array(demo_hands(0)[1]["world"])
+    series = {"Left": {i/30: np.array(demo_hands(i/30)[0]["world"]) for i in range(120)},
+              "Right": {i/30: still for i in range(120)}}
+    b = _bilateral({"Left": {"valid": True}, "Right": {"valid": True}}, series)
+    json.dumps(b, allow_nan=False)

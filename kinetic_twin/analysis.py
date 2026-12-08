@@ -197,15 +197,15 @@ def _bilateral(per, series):
         x = np.interp(grid, t, w[:, 8, 2]-w[:, 0, 2])
         x = x-np.polyval(np.polyfit(grid-grid[0], x, 1), grid-grid[0])
         sig.append(x/(x.std() or 1))
-    max_lag = int(.5*fs)
-    lags = np.arange(-max_lag, max_lag+1)
     n = len(grid)
+    max_lag = min(int(.5*fs), n//4)
+    lags = np.arange(-max_lag, max_lag+1)
     xc = [float(np.corrcoef(sig[0][max(0, -l):n-max(0, l)], sig[1][max(0, l):n-max(0, -l)])[0, 1]) for l in lags]
     xc = [0. if not np.isfinite(v) else v for v in xc]
     best = int(np.argmax(np.abs(xc)))
     # Several averaged segments; a single segment makes coherence identically 1.
     f, c = coherence(sig[0], sig[1], fs=fs, nperseg=max(16, min(128, n//4)))
-    band = (f >= 1) & (f <= min(12, fs/2))
+    band = (f >= 1) & (f <= min(12, fs/2)) & np.isfinite(c)
     return {**out, "paired_samples": len(common), "correlation": xc[best], "lag_ms": float(lags[best]/fs*1000),
             "coherence": float(c[band].mean()) if band.any() else None}
 
