@@ -95,6 +95,10 @@ class CameraSource:
         self.thread.start()
 
     def grab(self):
+        try: self.grab_frames()
+        finally: self.cap.release()  # released here so close() never frees the backend mid-read
+
+    def grab_frames(self):
         while self.running:
             start = time.perf_counter()
             ok, frame = self.cap.read()
@@ -140,5 +144,5 @@ class CameraSource:
     def close(self):
         self.running = False
         if hasattr(self,"thread"): self.thread.join(timeout=1)
-        if hasattr(self,"cap"): self.cap.release()
+        elif hasattr(self,"cap"): self.cap.release()
         if hasattr(self,"detector"): self.detector.close()
