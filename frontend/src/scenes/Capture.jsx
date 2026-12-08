@@ -9,10 +9,12 @@ const progress = () => (performance.now() - state.analysisAt) / 1400;
 function HandAnalytics({side, h, stamp}) {
   if (!h) return <div className={`hand-col ${side.toLowerCase()}`}><h3>{side} hand</h3><p className="hint">Not captured — keep this hand in view while recording.</p></div>;
   if (!h.valid) return <div className={`hand-col ${side.toLowerCase()}`}><h3>{side} hand</h3><ul className="issues">{h.issues.map(i => <li key={i}>{i}</li>)}</ul></div>;
+  const warnings = h.warnings && h.warnings.length ? <ul className="issues soft">{h.warnings.map(w => <li key={w}>{w}</li>)}</ul> : null;
   const ci = h.tap_rate_ci ? `95% CI ${fmt(h.tap_rate_ci[0], 2)}–${fmt(h.tap_rate_ci[1], 2)} Hz` : 'need ≥4 taps for CI';
   return (
     <div className={`hand-col ${side.toLowerCase()}`}>
-      <h3>{side} hand <small>{fmt(h.duration_s, 1)} s · {fmt(h.sample_rate_hz, 0)} Hz</small></h3>
+      <h3>{side} hand <small>{h.samples} samples · {fmt(h.duration_s, 1)} s · {fmt(h.sample_rate_hz, 0)} Hz</small></h3>
+      {warnings}
       <div className="metrics">
         <Stat label="Dominant freq" value={h.peak_hz} unit="Hz" decimals={1} sub={h.peak_prominence_db ? `${fmt(h.peak_prominence_db, 0)} dB above median` : 'no clear peak'} stamp={stamp} />
         <Stat label="Oscillation RMS" value={h.oscillation_rms_mm} unit="mm" decimals={2} sub="4–12 Hz band-pass" stamp={stamp} />
@@ -51,18 +53,40 @@ export default function Capture({go, index, next}) {
   const s = useEngine(), m = s.frame, a = s.analysis;
   const spectra = useCanvasLoop(canvas => drawSpectra(canvas, state.analysis, progress()));
   const ribbon = useCanvasLoop(canvas => drawPoseRibbon(canvas, state.analysis, progress()));
-  const stamp = s.analysisAt;
+  const stamp = s.analysisAt, recording = m && m.recording, counts = (m && m.samples_by_hand) || {};
+  const toggle = () => { if (recording) { send('stop'); send('analyze'); } else send('record'); };
+  const visible = side => {
+    const h = m && m.hands.find(x => x.handedness === side);
+    // Bridge brief detector dropouts so the gauges don't flicker to "not in view".
+    return h || (m && s.lastSeen[side] !== undefined && m.timestamp - s.lastSeen[side] < .5 ? s.lastHands[side] : null);
+  };
   return (
     <div className="scene">
       <SceneTitle index={index} title="NeuroHand" tag="Capture · spectra · ML posture analytics" />
       <Panel wide>
-        <div className="title"><span>Raw landmarks of both hands</span><span id="samples">{m ? m.samples : 0} samples{m && m.recording ? ' · recording' : ''}</span></div>
+        <div className="title"><span>Joint angles · both hands · live</span><span className="title-tools"><button onClick={resetRom}>Reset range of motion</button><FocusSwitch /></span></div>
+        <p className="hint">Both hands, live. Interior angles in degrees (straight ≈ 180°) on a 0–180° rail; the shaded band is the range of motion seen this session.</p>
+        <div id="angles" className="analytics-grid">
+          {SIDES.map(side => {
+            const h = visible(side);
+            return (
+              <div key={side} className={`hand-col ${side.toLowerCase()}`}>
+                <h3>{side} hand {!h && <small>not in view</small>}{m && m.focus === side && <small> · focus</small>}</h3>
+                {h ? Object.entries(h.angles).map(([k, v]) => <Gauge key={k} name={k} value={v} rom={s.rom[side][k]} side={side} />) : <p className="hint">Show your {side.toLowerCase()} hand.</p>}
+              </div>
+            );
+          })}
+        </div>
+      </Panel>
+      <Panel wide>
+        <div className="title"><span>Raw landmarks of both hands</span><span id="samples">{SIDES.map(side => `${side[0]} ${counts[side] || 0}`).join(' · ')} samples · {s.fps.toFixed(0)} Hz{recording ? ' · recording' : ''}</span></div>
         <div className="controls">
           <div className="buttons">
-            {[['record', 'New capture'], ['stop', 'Stop'], ['analyze', 'Analyze'], ['export', 'Export JSON']].map(([c, l]) =>
-              <button key={c} className={c === 'record' && m && m.recording ? 'recording' : ''} disabled={!s.connected} onClick={() => send(c)}>{l}</button>)}
+            <button className={recording ? 'recording' : ''} disabled={!s.connected} onClick={toggle}>{recording ? 'Stop & analyze' : 'Start capture'}</button>
+            <button disabled={!s.connected || !m || !m.samples} onClick={() => send('analyze')}>{recording ? 'Analyze so far' : 'Analyze'}</button>
+            <button disabled={!s.connected || !m || !m.samples} onClick={() => send('export')}>Export JSON</button>
           </div>
-          <p className="hint">Record 10–20 s with both hands in view (≥4 s, 120 samples), then Stop → Analyze. Exploratory signal measures, not a diagnosis.</p>
+          <p className="hint">Start, keep one or both hands in view for about 5–15 s (2 s minimum), then stop; the analysis runs straight away. Switching focus doesn't interrupt the capture. Exploratory signal measures, not a diagnosis.</p>
         </div>
         <div className="analytics-grid">
           {SIDES.map(side => <HandAnalytics key={side} side={side} h={a && a.hands ? a.hands[side] : null} stamp={stamp} />)}
@@ -73,21 +97,6 @@ export default function Capture({go, index, next}) {
             <h4>Both hands</h4><Bilateral b={a && a.bilateral} stamp={stamp} /></div>
         </div>
         {a && <details className="raw"><summary>Raw analysis data</summary><pre id="analysis">{JSON.stringify(a, (k, v) => (['frequencies', 'power', 'labels', 'tap_timestamps'].includes(k) ? undefined : v), 2)}</pre></details>}
-      </Panel>
-      <Panel wide>
-        <div className="title"><span>Joint angles · both hands · live</span><span className="title-tools"><button onClick={resetRom}>Reset range of motion</button><FocusSwitch /></span></div>
-        <p className="hint">Interior angles in degrees (straight ≈ 180°) on a 0–180° rail; the shaded band is the range of motion seen this session. Focus hand still drives ReflexAI and capture labelling.</p>
-        <div id="angles" className="analytics-grid">
-          {SIDES.map(side => {
-            const h = m && m.hands.find(x => x.handedness === side);
-            return (
-              <div key={side} className={`hand-col ${side.toLowerCase()}`}>
-                <h3>{side} hand {!h && <small>not in view</small>}{m && m.focus === side && <small> · focus</small>}</h3>
-                {h ? Object.entries(h.angles).map(([k, v]) => <Gauge key={k} name={k} value={v} rom={s.rom[side][k]} side={side} />) : <p className="hint">Show your {side.toLowerCase()} hand.</p>}
-              </div>
-            );
-          })}
-        </div>
       </Panel>
       <NextScene scene={next} go={go} />
     </div>

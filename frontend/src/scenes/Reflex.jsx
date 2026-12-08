@@ -49,7 +49,7 @@ export default function Reflex({go, index, next}) {
           <canvas id="target" ref={ref} width="600" height="400" aria-label="Index fingertip reaction target and replay of the last trial's path" />
         </Panel>
         <Panel>
-          <div className="title"><span>Focus hand</span><FocusSwitch /></div>
+          <div className="title"><span>Playing hand</span><FocusSwitch /></div>
           <button id="trial" className="primary" disabled={!s.connected || s.trialPending} onClick={start}>Start reaction trial</button>
           <p className={`trial-status ${live ? 'go' : ''}`} aria-live="polite">{status}</p>
           <div className="metrics">
@@ -61,7 +61,7 @@ export default function Reflex({go, index, next}) {
             <Stat label="Fitts ID" value={t && t.fitts_id_bits} unit="bits" decimals={2} sub={t && t.throughput_bits_s ? `${fmt(t.throughput_bits_s, 2)} bit/s` : ''} stamp={stamp} />
           </div>
           <canvas id="speed" ref={speed} width="600" height="120" aria-label="Fingertip speed profile of the last trial" />
-          <p className="hint">Keep the focus hand's index tip still, then move to the target. Software timing estimates; demo movement is synthetic and not a human result.</p>
+          <p className="hint">Pick Left or Right: only that hand's index tip is shown, scored and traced. Hold it still, then move to the target. Software timing estimates; demo movement is synthetic and not a human result.</p>
         </Panel>
       </div>
       <Panel wide>

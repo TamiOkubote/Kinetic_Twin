@@ -119,7 +119,7 @@ def assign_hands(hands):
 
     Detections whose landmarks lie on top of each other are one physical hand reported twice; the
     higher-scoring one is kept. Distinct hands that sit side by side, overlap or cross keep both.
-    Frames are mirrored before detection, so the user's right hand appears at larger image x. When
+    Frames are mirrored (selfie view), so the user's right hand appears at larger image x. When
     the classifier labels both hands the same, image position breaks the tie.
     """
     hands = sorted(hands, key=lambda h: -h.get("score", 1))[:2]

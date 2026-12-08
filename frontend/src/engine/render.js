@@ -211,6 +211,7 @@ export function drawLive(canvas, s, t) {
     const focus = frame.focus === hand.handedness ? '  ·  focus' : '';
     chip(ctx, `${hand.handedness.toUpperCase()}  /  ${state}${focus}`, lo[0], lo[1] >= 70 ? lo[1] - 54 : hi[1] + 10, color);
   });
+  if (frame) chip(ctx, `${s.fps.toFixed(1)} FPS`, W, 12, s.fps >= 20 ? LINE : AMBER, 18);
 }
 
 // ---------- twin projection ----------
@@ -278,14 +279,39 @@ export function drawTarget(canvas, s, t) {
     ctx.beginPath(); ctx.ellipse(tx, ty, RX * (1 + pulse), RY * (1 + pulse), 0, 0, 6.2832); ctx.stroke();
   }
   if (!s.target && s.lastTrial) drawTrialReplay(ctx, s.lastTrial, (performance.now() - s.trialAt) / 1600);
-  const frame = s.frame;
-  (frame && frame.hands ? frame.hands : []).forEach(h => {
-    const focus = h.handedness === frame.focus;
-    ctx.fillStyle = focus ? COLORS[h.handedness] : 'rgba(233,238,251,.35)';
-    ctx.strokeStyle = INK; ctx.lineWidth = focus ? 2 : 0;
-    ctx.beginPath(); ctx.arc(h.image[8][0] * W, h.image[8][1] * H, focus ? 8 : 5, 0, 6.2832); ctx.fill();
-    if (focus) ctx.stroke();
-  });
+  const frame = s.frame, hand = frame && frame.hands ? frame.hands.find(h => h.handedness === frame.focus) : null;
+  const color = COLORS[frame && frame.focus] || LINE;
+  drawTrail(ctx, s.trail, color, W, H, t);
+  if (!hand) return;
+  // Only the playing hand is drawn: a glowing fingertip dot.
+  const [x, y] = [hand.image[8][0] * W, hand.image[8][1] * H];
+  const glow = ctx.createRadialGradient(x, y, 0, x, y, 26);
+  glow.addColorStop(0, color + 'aa'); glow.addColorStop(1, color + '00');
+  ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, 26, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = color; ctx.strokeStyle = INK; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(x, y, 8, 0, 6.2832); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, 2.5, 0, 6.2832); ctx.fill();
+}
+
+/** Fingertip trail: a blurred coloured glow under a white core, fading towards its oldest point,
+ * with a shimmer that runs along it. Null entries are tracking breaks. */
+function drawTrail(ctx, trail, color, W, H, t) {
+  const pts = trail || [];
+  if (pts.filter(Boolean).length < 2) return;
+  ctx.save(); ctx.lineCap = ctx.lineJoin = 'round';
+  const n = pts.length, shimmer = (t * .8) % 1;
+  for (let i = 1; i < n; i++) {
+    const a = pts[i - 1], b = pts[i];
+    if (!a || !b) continue;
+    const age = i / (n - 1), sparkle = Math.max(0, 1 - Math.abs(age - shimmer) * 8);
+    ctx.globalAlpha = .15 + .85 * age;
+    ctx.shadowColor = color; ctx.shadowBlur = 14 + 16 * sparkle;
+    ctx.strokeStyle = color; ctx.lineWidth = 3 + 7 * age;
+    ctx.beginPath(); ctx.moveTo(a.x * W, a.y * H); ctx.lineTo(b.x * W, b.y * H); ctx.stroke();
+    ctx.shadowBlur = 0; ctx.strokeStyle = `rgba(255,255,255,${.5 + .5 * sparkle})`; ctx.lineWidth = 1 + 2 * age;
+    ctx.beginPath(); ctx.moveTo(a.x * W, a.y * H); ctx.lineTo(b.x * W, b.y * H); ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // ---------- spectrum ----------

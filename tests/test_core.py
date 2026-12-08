@@ -54,11 +54,21 @@ def test_known_frequency_and_taps():
 
 def test_quality_rejections():
     assert not analyze([])['valid']
-    data=rows();data[50]['timestamp']=data[49]['timestamp']
+    assert not analyze(rows()[:30])['valid']
+    assert not analyze(rows()[::10])['valid']  # 6 Hz is too sparse to analyse
+    data=rows()
+    for row in data: row['timestamp']*=.2  # 1.6 s long
     assert not analyze(data)['valid']
+
+
+def test_imperfect_captures_are_analysed_with_warnings():
+    data=rows();data[50]['timestamp']=data[49]['timestamp']
+    assert analyze(data)['valid']
     data=rows()
     for row in data[200:]:row['timestamp']+=.3
-    assert not analyze(data)['valid']
+    r=analyze(data); assert r['valid'] and any('dropout' in w for w in r['warnings'])
+    r=analyze(rows()[::4]); assert r['valid'] and r['sample_rate_hz']==pytest.approx(15) and r['warnings']
+    assert analyze(rows())['warnings']==[]
 
 
 def test_reaction_timestamps_efficiency():
@@ -138,3 +148,45 @@ def test_bilateral_coherence_is_low_for_independent_hands():
     b = result["bilateral"]
     assert b["coherence"] < .5 and -1 <= b["correlation"] <= 1
     assert all(abs(sum(h["band_fractions"].values())-1) < 1e-9 for h in result["hands"].values())
+
+
+def test_bilateral_uses_longest_continuous_stretch():
+    from kinetic_twin.core import demo_hands
+    from kinetic_twin.analysis import analyze_capture
+    rows = []
+    for i in range(300):
+        hands = [{k: h[k] for k in ("handedness", "world", "image")} for h in demo_hands(i/30)]
+        if 100 <= i < 115: hands = hands[1:]  # left hand drops out for 0.5 s
+        rows.append({"timestamp": i/30, "hands": hands})
+    result = analyze_capture(rows, "Right")
+    assert result["hands"]["Left"]["valid"] and result["hands"]["Right"]["valid"]
+    assert result["bilateral"]["paired_samples"] == 185 and result["bilateral"]["coherence"] is not None
+
+
+def test_camera_labels_follow_the_users_hands():
+    from kinetic_twin.source import CameraSource
+    camera = CameraSource.__new__(CameraSource)
+    assert camera.label("Left") == "Right" and camera.label("Right") == "Left"
+
+
+def test_bilateral_short_high_rate_overlap():
+    from kinetic_twin.core import demo_hands
+    from kinetic_twin.analysis import analyze_capture
+    rows = []
+    for i in range(360):  # 3 s at 120 Hz; right hand only in 45-sample bursts with 0.3 s gaps
+        hands = [{k: h[k] for k in ("handedness", "world", "image")} for h in demo_hands(i/120)]
+        if i % 81 >= 45: hands = hands[:1]
+        rows.append({"timestamp": i/120, "hands": hands})
+    b = analyze_capture(rows, "Left")["bilateral"]
+    assert b is None or b["paired_samples"] >= 40 and -1 <= b["correlation"] <= 1
+
+
+def test_bilateral_flat_hand_is_json_safe():
+    import json
+    from kinetic_twin.core import demo_hands
+    from kinetic_twin.analysis import _bilateral
+    still = np.array(demo_hands(0)[1]["world"])
+    series = {"Left": {i/30: np.array(demo_hands(i/30)[0]["world"]) for i in range(120)},
+              "Right": {i/30: still for i in range(120)}}
+    b = _bilateral({"Left": {"valid": True}, "Right": {"valid": True}}, series)
+    json.dumps(b, allow_nan=False)

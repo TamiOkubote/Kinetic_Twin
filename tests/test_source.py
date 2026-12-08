@@ -20,7 +20,7 @@ def test_camera_two_hands_timestamp_preview_and_release(monkeypatch):
             seen.append(t)
             return SimpleNamespace(hand_landmarks=[landmarks(.7),landmarks(.3)],
                 hand_world_landmarks=[landmarks(.7),landmarks(.3)],
-                handedness=[[SimpleNamespace(category_name='Right',score=.9)],[SimpleNamespace(category_name='Left',score=.8)]])
+                handedness=[[SimpleNamespace(category_name='Left',score=.9)],[SimpleNamespace(category_name='Right',score=.8)]])
         def close(self): self.closed=True
     class Capture:
         def read(self): return True,np.zeros((2,2,3),dtype=np.uint8)
@@ -30,8 +30,10 @@ def test_camera_two_hands_timestamp_preview_and_release(monkeypatch):
     source.cv2=fake_cv2()
     source.mp=SimpleNamespace(Image=lambda **kwargs:kwargs,ImageFormat=SimpleNamespace(SRGB=1))
     monkeypatch.setattr('kinetic_twin.source.time.perf_counter',lambda:1.)
+    source.start()
     r=source.read();source.read()
-    assert [h['handedness'] for h in r['hands']]==['Left','Right']
+    # Mirrored selfie view: MediaPipe calls the hand at large x "Left", but it is the user's right hand.
+    assert [(h['handedness'],h['image'][0][0]) for h in r['hands']]==[('Left',.3),('Right',.7)]
     assert all(len(h['world'])==21 and len(h['image'])==21 for h in r['hands'])
     assert r['preview']==b'jpeg'
     assert seen==[1000,1001]
@@ -43,12 +45,23 @@ def test_camera_two_hands_timestamp_preview_and_release(monkeypatch):
 
 def test_camera_no_hand():
     source=CameraSource.__new__(CameraSource)
-    source.cap=SimpleNamespace(read=lambda:(True,np.zeros((2,2,3),dtype=np.uint8)))
-    source.detector=SimpleNamespace(detect_for_video=lambda *args:SimpleNamespace(hand_landmarks=[],hand_world_landmarks=[],handedness=[]))
+    source.cap=SimpleNamespace(read=lambda:(True,np.zeros((2,2,3),dtype=np.uint8)),release=lambda:None)
+    source.detector=SimpleNamespace(detect_for_video=lambda *args:SimpleNamespace(hand_landmarks=[],hand_world_landmarks=[],handedness=[]),close=lambda:None)
     source.cv2=fake_cv2()
     source.mp=SimpleNamespace(Image=lambda **kwargs:kwargs,ImageFormat=SimpleNamespace(SRGB=1))
     source.last_ms=-1
+    source.start()
     assert source.read()['hands']==[]
+    source.close()
+
+
+def test_camera_read_failure_is_reported():
+    import pytest
+    source=CameraSource.__new__(CameraSource)
+    source.cap=SimpleNamespace(read=lambda:(False,None),release=lambda:None)
+    source.start()
+    with pytest.raises(RuntimeError):source.read()
+    source.close()
 
 
 def hand(label,x,score=.9):
